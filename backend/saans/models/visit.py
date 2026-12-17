@@ -11,7 +11,7 @@ from typing import Any, Generic, TypeVar
 
 from pydantic import Field, computed_field
 
-from saans.ids import new_id, utcnow
+from saans.ids import local_date, new_id, utcnow
 from saans.models.base import Item, Model
 from saans.models.enums import (
     FOLLOW_UP_DAYS,
@@ -229,7 +229,7 @@ class Visit(Item):
     def referral_to(self) -> str | None:
         if self.referral is None:
             return None
-        return f"{self.referral.to_facility_id}#{self.referral.referred_at.date().isoformat()}"
+        return f"{self.referral.to_facility_id}#{local_date(self.referral.referred_at).isoformat()}"
 
     @computed_field
     @property

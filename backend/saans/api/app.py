@@ -16,6 +16,7 @@ from pydantic import BaseModel, ValidationError
 from saans.api import routes
 from saans.api.errors import ApiError, bad_request, forbidden
 from saans.db.repo import Conflict, NotFound, Store
+from saans.ids import today
 from saans.models.people import HealthWorker
 
 _HEADERS = {"content-type": "application/json"}
@@ -55,7 +56,7 @@ class Request:
     def query_date(self, name: str = "date") -> date:
         raw = self.query.get(name)
         if not raw:
-            return date.today()
+            return today()
         try:
             return date.fromisoformat(raw)
         except ValueError:

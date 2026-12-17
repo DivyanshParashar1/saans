@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import threading
 import time
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta, timezone
 
 _ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 
@@ -45,3 +45,17 @@ def id_time(ulid: str) -> datetime:
 
 def utcnow() -> datetime:
     return datetime.now(UTC)
+
+
+# Calendar days (visit date, the MO's board, follow-up due dates) are India days, whatever the server's clock.
+# IST has no daylight saving, so a fixed offset is exact and needs no tz database on Lambda.
+IST = timezone(timedelta(hours=5, minutes=30), "IST")
+
+
+def local_date(at: datetime) -> date:
+    """The India calendar day of an aware timestamp."""
+    return at.astimezone(IST).date()
+
+
+def today() -> date:
+    return local_date(utcnow())

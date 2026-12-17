@@ -19,6 +19,7 @@ from moto import mock_aws
 from saans.api import app
 from saans.db.repo import Store
 from saans.db.tables import ALL_TABLES, create_table_kwargs
+from saans.ids import today as india_today
 from saans.models.enums import (
     ConsentMethod,
     FacilityType,
@@ -83,7 +84,7 @@ def seed(store: Store) -> dict[str, str]:
             registered_at_facility_id=sub.facility_id,
         )
     )
-    today = date.today()
+    today = india_today()
     kids = [
         store.put_child(
             Child(
@@ -128,7 +129,7 @@ def seed(store: Store) -> dict[str, str]:
 
 
 def _months_ago(months: int) -> date:
-    today = date.today()
+    today = india_today()
     total = today.year * 12 + today.month - 1 - months
     return date(total // 12, total % 12 + 1, 1)
 

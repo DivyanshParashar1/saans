@@ -13,7 +13,7 @@ from pydantic import TypeAdapter
 from saans.db import tables as T
 from saans.db.codec import from_item, plain, to_item
 from saans.history import derived_conditions, summarize
-from saans.ids import new_id, utcnow
+from saans.ids import new_id, today, utcnow
 from saans.models.enums import (
     EventType,
     FollowUpOutcome,
@@ -167,7 +167,7 @@ class Store:
     def start_visit(
         self, child: Child, worker: HealthWorker, consent: Consent | None = None, on: date | None = None
     ) -> Visit:
-        on = on or utcnow().date()
+        on = on or today()
         v = Visit(
             child_id=child.child_id,
             caregiver_id=child.caregiver_id,

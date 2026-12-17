@@ -3,6 +3,7 @@ from datetime import UTC, date, datetime, timedelta
 import pytest
 
 from saans.db.repo import Conflict, NotFound
+from saans.ids import local_date
 from saans.models.enums import (
     ConditionCode,
     EventType,
@@ -139,7 +140,7 @@ def _assess(store, v, cls, referral_to=None):
 def test_referral_board_review_and_history(store, world):
     v = store.start_visit(world["riya"], world["anm"], on=DAY)
     _assess(store, v, RiskClass.REFER_NOW, referral_to=world["phc"].facility_id)
-    today = v.referral.referred_at.date()
+    today = local_date(v.referral.referred_at)
     board = store.referral_board(world["phc"].facility_id, today)
     assert [b.visit_id for b in board] == [v.visit_id]
     assert store.referral_board(world["phc"].facility_id, today - timedelta(days=1)) == []

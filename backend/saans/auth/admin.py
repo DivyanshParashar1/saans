@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import secrets
 from typing import Any
 
 import boto3
@@ -47,6 +48,11 @@ def create_worker(
             {"Name": "custom:pin_hash", "Value": pin_hash},
         ],
     )["User"]
+    # Users created by an admin start in FORCE_CHANGE_PASSWORD; a random permanent password makes them
+    # CONFIRMED so CUSTOM_AUTH works. Nobody ever knows this password: sign-in is by PIN only.
+    cognito.admin_set_user_password(
+        UserPoolId=user_pool_id, Username=e164, Password=secrets.token_urlsafe(24) + "aA1!", Permanent=True
+    )
     sub = next(a["Value"] for a in user["Attributes"] if a["Name"] == "sub")
     worker = HealthWorker(
         worker_id=sub,

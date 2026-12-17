@@ -1,6 +1,7 @@
-# Saans Check — data model (proposal for review, Dec 17, 2026)
+# Saans Check — data model (Dec 17, 2026)
 
-Nothing here is built yet. Review, change, then we implement.
+Implemented in `backend/saans/` (models, `db/tables.py`, `db/repo.py`) and `infra/template.yaml`.
+Sign and condition codes use the rules engine's lowercase spelling (e.g. `convulsions`); a test keeps them in step.
 
 **Store:** Amazon DynamoDB (on-demand, point-in-time recovery on, encrypted at rest) in **ap-southeast-2 (Sydney)**, the
 Region the account's organization allows (see `ARCHITECTURE.md`, AWS access). Every access pattern below is a key or index
@@ -164,10 +165,13 @@ A value the intake agent suggested only enters `findings` after the worker taps 
 
 | Index | Key | Used for |
 |---|---|---|
-| `byChild` | `childId`, `startedAt` | Child's full history, newest first (the agent's `get_history`, the history panel) |
-| `byReferralTo` | `referral.toFacilityId#visitDate`, `referredAt` | MO's "Today's cases" board |
-| `byWorker` | `workerId`, `startedAt` | Worker's own visits today |
-| `byFollowUpDue` (sparse) | `facilityId`, `followUp.dueDate` | "Follow-ups due today" list |
+| `byChild` | `childId`, `visitId` | Child's full history, newest first (`visitId` is a ULID, so it sorts by start time) |
+| `byReferralTo` | `referralTo` = `{toFacilityId}#{YYYY-MM-DD}`, `visitId` | MO's "Today's cases" board |
+| `byWorker` | `workerId`, `visitId` | Worker's own visits today |
+| `byFollowUpDue` (sparse) | `followUpFacilityId`, `followUpDue` | "Follow-ups due" list; only open follow-ups are indexed |
+
+`referralTo`, `followUpFacilityId` and `followUpDue` are computed from the nested fields on every save, so the
+indexes cannot drift from the data. Every save bumps `version` (optimistic lock: a stale write fails).
 
 ### 2.2 `visit_events`
 
@@ -176,7 +180,7 @@ conversation, every chip decision, agent runs and edits. One `Query` on `visitId
 
 | Key | Value |
 |---|---|
-| PK `visitId`, SK `{type}#{timestamp}#{seq}` | |
+| PK `visitId`, SK `{type}#{eventId}` (`eventId` is a ULID) | |
 
 | `type` | Fields | Why |
 |---|---|---|

@@ -61,6 +61,12 @@ _YES = {
     "ha",
     "haa",
     "ji",
+    "haan ji",
+    "han ji",
+    "ha ji",
+    "haanji",
+    "ji haan",
+    "ji han",
     "yes",
     "y",
 }
@@ -112,6 +118,44 @@ def quote_for(fact: str, answer: str) -> str:
         if c and any(s in c.lower() for s in stems):
             return c
     return answer.strip()
+
+
+# What counts as the caregiver mentioning a sign. A sign is "present" when a clause mentions it without a
+# negation, "absent" when the clause mentions it with one. Feeding is special: "doodh nahi pee raha" (not
+# drinking) means the danger sign IS present, so it has its own patterns.
+_NEG_RE = re.compile(
+    r"नहीं|नही|मत\b|(?:^|\s)(?:ना|न)(?:\s|$)|\bnahi\b|\bnahin\b|\bnhi\b|\bna\b|\bno\b|\bnever\b|\bkabhi nahi",
+    re.IGNORECASE,
+)
+_SIGN_RE: dict[str, re.Pattern[str]] = {
+    "danger_signs.convulsions": re.compile(r"झटक|दौर[ाे]|अकड़|jhatk|jhatak|daur[ae]|\bfits?\b|akad", re.I),
+    "danger_signs.lethargic_or_unconscious": re.compile(r"बेहोश|सुस्त|behosh|\bsust", re.I),
+    "danger_signs.stridor_when_calm": re.compile(r"सीटी|\bsiti|\bseeti", re.I),
+    "red_flags.cyanosis": re.compile(r"नील[ेाी]|\bneel[ae]|\bnila|\bblue\b", re.I),
+    "danger_signs.vomits_everything": re.compile(r"सब (?:कुछ )?उल्ट|sab(?: kuch)? ult|har cheez ult", re.I),
+}
+_FEED_RE = re.compile(r"पी|पि[यए]|खा|दूध|\bpee|\bpi[yt]|\bkha|doodh|feed", re.I)
+
+
+def mentions(fact: str, text: str) -> bool | None:
+    """True if the caregiver's words say the sign is present, False if they say it is absent, else None."""
+    found: bool | None = None
+    for clause in _CLAUSE_SPLIT.split(text):
+        c = clause.strip()
+        if not c:
+            continue
+        if fact == "danger_signs.cannot_drink_or_feed":
+            if not _FEED_RE.search(c):
+                continue
+            present = bool(_NEG_RE.search(c))  # "doesn't drink" = sign present
+        elif (pattern := _SIGN_RE.get(fact)) is not None and pattern.search(c):
+            present = not _NEG_RE.search(c)
+        else:
+            continue
+        if present:
+            return True  # any clause saying the sign is there wins
+        found = False
+    return found
 
 
 def parse_extraction(raw: str) -> dict[str, Any]:
@@ -167,8 +211,15 @@ def _suggest(
         log.warning("intake extraction failed; continuing without model suggestions", exc_info=True)
         parsed = {}
     for key, fact in EXTRACT_TO_FACT.items():
+        if fact in known:
+            continue
         v = _clean_value(fact, parsed.get(key))
-        if v is not None and fact not in known:
+        said = mentions(fact, text) if fact != "cough_days" else None
+        if said is True:
+            values[fact] = True  # her words name the sign: never let the model turn it into "no" or miss it
+        elif v is False and fact != "cough_days" and said is not False:
+            continue  # a "no" chip needs her words to say no; otherwise the question stays open
+        elif v is not None:
             values[fact] = v
     # A bare yes/no (or a number) only means something next to the question that was asked.
     if target in BY_FACT and target not in values and target not in known:

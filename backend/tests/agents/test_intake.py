@@ -107,11 +107,15 @@ def test_cough_days_answer(child, caregiver):
     assert parse_cough_days("पता नहीं") is None
 
 
-def test_model_failure_gives_no_chips_and_intake_continues(child, caregiver):
+def test_model_failure_gives_no_model_chips_and_intake_continues(child, caregiver):
     v = make_visit(age=9)
-    res = run(v, child, caregiver, "झटके आए", model=ScriptedModel(error=RuntimeError("down")))
+    res = run(v, child, caregiver, "खांसी है", model=ScriptedModel(error=RuntimeError("down")))
     assert not [e for e in res.events if isinstance(e, SuggestionEvent)]
     assert res.question_hi and not res.done
+    # With the model down, a danger sign the mother names still becomes a chip (keyword net).
+    res = run(make_visit(age=9), child, caregiver, "झटके आए", model=ScriptedModel(error=RuntimeError("down")))
+    chips = {e.label: e.value for e in res.events if isinstance(e, SuggestionEvent)}
+    assert chips == {"danger_signs.convulsions": True}
 
 
 def test_junk_json_is_tolerated(child, caregiver):

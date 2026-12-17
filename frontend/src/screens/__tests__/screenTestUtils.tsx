@@ -23,7 +23,7 @@ export function wireApi(initial: Visit) {
     const m = { value, source };
     const [head, sub] = field.split(".");
     if (sub) {
-      const key = ({ danger_signs: "dangerSigns", red_flags: "redFlags", infant_signs: "infantSigns" } as Record<string, "dangerSigns">)[head];
+      const key = ({ danger_signs: "dangerSigns", red_flags: "redFlags", infant_signs: "infantSigns" } as Record<string, "dangerSigns" | "redFlags" | "infantSigns">)[head];
       visit.findings[key] = { ...visit.findings[key], [sub]: m as never };
     } else {
       (visit.findings as unknown as Record<string, unknown>)[CAMEL[head]] = m;

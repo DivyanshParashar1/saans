@@ -42,3 +42,8 @@ def to_item(model: BaseModel, **extra: Any) -> dict[str, Any]:
 
 def from_item(cls: type[M], item: dict[str, Any]) -> M:
     return cls.model_validate(_from_dynamo(item))
+
+
+def plain(item: dict[str, Any]) -> dict[str, Any]:
+    """An item with Decimals turned back into int/float, for models chosen later (tagged unions)."""
+    return _from_dynamo(item)

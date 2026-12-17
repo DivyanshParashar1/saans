@@ -161,11 +161,7 @@ def intake(req):
             visit.complaint = Complaint(transcript=text)
         else:
             visit.complaint.transcript = f"{visit.complaint.transcript}\n{text}"
-    if result.target_fact and result.target_fact not in visit.intake.asked_facts:
-        visit.intake.asked_facts.append(result.target_fact)
-    visit.intake.missing_facts = visit.findings.missing(visit.age_months)
-    visit.intake.turns += 1
-    visit.intake.done = bool(result.done)
+    # run_intake_turn owns visit.intake (asked facts, turns, missing facts, done); just persist it.
     if result.done and visit.status == VisitStatus.INTAKE:
         req.store.set_status(visit, VisitStatus.EXAM, by=req.worker.worker_id)
     else:
@@ -237,7 +233,8 @@ def assess(req):
     child = req.store.get_child(visit.child_id)
     started = time.monotonic()
     try:
-        result = run_assessment(visit, child, get_model_client(), **default_deps())
+        events = req.store.events(visit.visit_id)
+        result = run_assessment(visit, child, get_model_client(), events=events, **default_deps())
     except ValueError as e:
         missing = visit.findings.missing(visit.age_months)
         required = [m for m in missing if m in REQUIRED_FINDINGS]

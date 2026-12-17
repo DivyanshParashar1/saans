@@ -1,0 +1,175 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  Saans Check data layer: seven DynamoDB tables (on-demand, encrypted, point-in-time recovery).
+  Must match backend/saans/db/tables.py; a test checks it. Deploy in ap-southeast-2 (the Region the
+  account's organization allows).
+
+Parameters:
+  Stage:
+    Type: String
+    Default: dev
+    AllowedPattern: "[a-z0-9-]+"
+
+Resources:
+  FacilitiesTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: {"Fn::Sub": "saans-${Stage}-facilities"}
+      BillingMode: PAY_PER_REQUEST
+      SSESpecification: {SSEEnabled: true}
+      PointInTimeRecoverySpecification: {PointInTimeRecoveryEnabled: true}
+      AttributeDefinitions:
+        - {AttributeName: facilityId, AttributeType: S}
+      KeySchema:
+        - {AttributeName: facilityId, KeyType: HASH}
+
+  HealthWorkersTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: {"Fn::Sub": "saans-${Stage}-health_workers"}
+      BillingMode: PAY_PER_REQUEST
+      SSESpecification: {SSEEnabled: true}
+      PointInTimeRecoverySpecification: {PointInTimeRecoveryEnabled: true}
+      AttributeDefinitions:
+        - {AttributeName: facilityId, AttributeType: S}
+        - {AttributeName: phone, AttributeType: S}
+        - {AttributeName: role, AttributeType: S}
+        - {AttributeName: workerId, AttributeType: S}
+      KeySchema:
+        - {AttributeName: workerId, KeyType: HASH}
+      GlobalSecondaryIndexes:
+        - IndexName: byPhone
+          KeySchema:
+            - {AttributeName: phone, KeyType: HASH}
+          Projection: {ProjectionType: ALL}
+        - IndexName: byFacility
+          KeySchema:
+            - {AttributeName: facilityId, KeyType: HASH}
+            - {AttributeName: role, KeyType: RANGE}
+          Projection: {ProjectionType: ALL}
+
+  CaregiversTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: {"Fn::Sub": "saans-${Stage}-caregivers"}
+      BillingMode: PAY_PER_REQUEST
+      SSESpecification: {SSEEnabled: true}
+      PointInTimeRecoverySpecification: {PointInTimeRecoveryEnabled: true}
+      AttributeDefinitions:
+        - {AttributeName: caregiverId, AttributeType: S}
+        - {AttributeName: phone, AttributeType: S}
+      KeySchema:
+        - {AttributeName: caregiverId, KeyType: HASH}
+      GlobalSecondaryIndexes:
+        - IndexName: byPhone
+          KeySchema:
+            - {AttributeName: phone, KeyType: HASH}
+          Projection: {ProjectionType: ALL}
+
+  ChildrenTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: {"Fn::Sub": "saans-${Stage}-children"}
+      BillingMode: PAY_PER_REQUEST
+      SSESpecification: {SSEEnabled: true}
+      PointInTimeRecoverySpecification: {PointInTimeRecoveryEnabled: true}
+      AttributeDefinitions:
+        - {AttributeName: caregiverId, AttributeType: S}
+        - {AttributeName: childId, AttributeType: S}
+        - {AttributeName: dateOfBirth, AttributeType: S}
+      KeySchema:
+        - {AttributeName: childId, KeyType: HASH}
+      GlobalSecondaryIndexes:
+        - IndexName: byCaregiver
+          KeySchema:
+            - {AttributeName: caregiverId, KeyType: HASH}
+            - {AttributeName: dateOfBirth, KeyType: RANGE}
+          Projection: {ProjectionType: ALL}
+
+  VisitsTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: {"Fn::Sub": "saans-${Stage}-visits"}
+      BillingMode: PAY_PER_REQUEST
+      SSESpecification: {SSEEnabled: true}
+      PointInTimeRecoverySpecification: {PointInTimeRecoveryEnabled: true}
+      StreamSpecification: {StreamViewType: NEW_AND_OLD_IMAGES}
+      AttributeDefinitions:
+        - {AttributeName: childId, AttributeType: S}
+        - {AttributeName: followUpDue, AttributeType: S}
+        - {AttributeName: followUpFacilityId, AttributeType: S}
+        - {AttributeName: referralTo, AttributeType: S}
+        - {AttributeName: visitId, AttributeType: S}
+        - {AttributeName: workerId, AttributeType: S}
+      KeySchema:
+        - {AttributeName: visitId, KeyType: HASH}
+      GlobalSecondaryIndexes:
+        - IndexName: byChild
+          KeySchema:
+            - {AttributeName: childId, KeyType: HASH}
+            - {AttributeName: visitId, KeyType: RANGE}
+          Projection: {ProjectionType: ALL}
+        - IndexName: byWorker
+          KeySchema:
+            - {AttributeName: workerId, KeyType: HASH}
+            - {AttributeName: visitId, KeyType: RANGE}
+          Projection: {ProjectionType: ALL}
+        - IndexName: byReferralTo
+          KeySchema:
+            - {AttributeName: referralTo, KeyType: HASH}
+            - {AttributeName: visitId, KeyType: RANGE}
+          Projection: {ProjectionType: ALL}
+        - IndexName: byFollowUpDue
+          KeySchema:
+            - {AttributeName: followUpFacilityId, KeyType: HASH}
+            - {AttributeName: followUpDue, KeyType: RANGE}
+          Projection: {ProjectionType: ALL}
+
+  VisitEventsTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: {"Fn::Sub": "saans-${Stage}-visit_events"}
+      BillingMode: PAY_PER_REQUEST
+      SSESpecification: {SSEEnabled: true}
+      PointInTimeRecoverySpecification: {PointInTimeRecoveryEnabled: true}
+      StreamSpecification: {StreamViewType: NEW_IMAGE}
+      AttributeDefinitions:
+        - {AttributeName: sk, AttributeType: S}
+        - {AttributeName: visitId, AttributeType: S}
+      KeySchema:
+        - {AttributeName: visitId, KeyType: HASH}
+        - {AttributeName: sk, KeyType: RANGE}
+
+  ConsentsTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: {"Fn::Sub": "saans-${Stage}-consents"}
+      BillingMode: PAY_PER_REQUEST
+      SSESpecification: {SSEEnabled: true}
+      PointInTimeRecoverySpecification: {PointInTimeRecoveryEnabled: true}
+      AttributeDefinitions:
+        - {AttributeName: caregiverId, AttributeType: S}
+        - {AttributeName: consentId, AttributeType: S}
+      KeySchema:
+        - {AttributeName: caregiverId, KeyType: HASH}
+        - {AttributeName: consentId, KeyType: RANGE}
+
+Outputs:
+  VisitsStreamArn:
+    Value: {"Fn::GetAtt": [VisitsTable, StreamArn]}
+  VisitEventsStreamArn:
+    Value: {"Fn::GetAtt": [VisitEventsTable, StreamArn]}

@@ -1,0 +1,11 @@
+data/
+.venv/
+*.env
+.env*
+secrets*
+*.pem
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+*.pyc
+.coverage

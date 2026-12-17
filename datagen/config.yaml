@@ -1,0 +1,65 @@
+# Saans Check synthetic data generation config.
+# Every model_id marked TODO must be replaced after running:  python -m datagen list-models
+# Inference-profile ids (in.* / apac.* / global.* / us.*) are fine in model_id.
+
+region: ap-south-1          # Bedrock runtime region
+aws_profile: saans          # `aws login --profile saans --region ap-southeast-2` (console login); Bedrock calls go to ap-south-1
+seed: 42
+output_dir: data            # --mock runs write to "<output_dir>-mock" instead
+concurrency: 8               # worker threads
+
+temperature: {complaint: 0.9, slip: 0.7, judge: 0.0}
+# Reasoning models (gpt-oss, Kimi K3.x) spend ~300-500 tokens thinking before answering; limits include that.
+max_tokens: {complaint: 1500, slip: 2500, judge: 1500}
+
+# Generators. role=train voices the training cases; role=test voices ONLY the held-out test cases,
+# from a family the fine-tune never saw. Free-tier account: many newer models are "not available for
+# this account" (Claude 5.x, GPT-5.x/6.x, Grok) and Claude 4.x needs the Anthropic use-case form;
+# everything below was checked on Dec 17.
+generators:
+  - name: nova-train
+    family: amazon
+    model_id: apac.amazon.nova-pro-v1:0       # Bedrock
+    role: train
+    # All training complaints AND slips. (A `claude-cli:haiku` generator via headless Claude Code
+    # is supported but not used: it spends the Claude subscription's usage limit.)
+  - name: kimi-test
+    family: moonshot
+    model_id: in.moonshotai.kimi-k3.1         # India profile. Fallback: in.moonshotai.kimi-k3
+    role: test
+    supports_temperature: false               # Kimi K3.x rejects the temperature field
+
+# Judges: each row is judged by a model from a DIFFERENT family than its generator.
+# Nova rows -> gpt-oss. Kimi rows -> gpt-oss or Nova.
+judges:
+  - name: openai-judge
+    family: openai
+    model_id: openai.gpt-oss-120b-1:0
+  - name: nova-judge
+    family: amazon
+    model_id: apac.amazon.nova-pro-v1:0
+
+counts:
+  cases: 4000                 # ~3,680 train (Nova) + ~320 test (Kimi) -> ~4,000 kept train rows at Nova's ~57% keep rate
+  complaints_per_case: 1      # train cases voiced by this many train generators; test cases by all test generators
+  slips_per_case: 1
+  test_fraction: 0.08         # share of cases held out for the test generator
+  boundary_fraction: 0.30
+  history_fraction: 0.25
+  val_fraction: 0.05
+
+budget:
+  max_total_tokens: 30000000  # generation + judging, input+output. Pipeline stops cleanly when reached.
+
+filters:
+  min_complaint_chars: 12
+  max_complaint_chars: 900
+  min_label_agreement: 0.8    # overall label agreement with the cross-family judge
+  min_judge_score: 4          # slips: minimum of the four rubric scores
+  complaint_dup_threshold: 0.85
+  slip_dup_threshold: 0.92
+
+# Optional Bedrock Guardrail applied to generated slips during `filter`. Leave null to skip.
+guardrail:
+  id: null
+  version: null

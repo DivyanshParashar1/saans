@@ -1,0 +1,6 @@
+boto3>=1,<2
+botocore[crt]          # needed for `aws login` (console login) credentials
+PyYAML>=6,<7
+jsonschema>=4,<5
+pytest>=8,<9
+ruff>=0.5,<1

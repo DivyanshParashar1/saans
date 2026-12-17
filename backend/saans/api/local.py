@@ -67,7 +67,7 @@ def seed(store: Store) -> dict[str, str]:
         HealthWorker(
             worker_id="dev-mo-mehta",
             phone="9822222222",
-            name="Dr. Mehta",
+            name="Mehta",
             title=Title.DR,
             role=WorkerRole.MO,
             facility_id=phc.facility_id,

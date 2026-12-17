@@ -5,7 +5,7 @@ Response: ``{"text": "...", "language": "hi", "decoder": "rnnt", "seconds": 3.2,
 
 The weights are downloaded from Hugging Face when the endpoint starts. The token is read from Secrets Manager
 (``HF_SECRET_ID``), so it never appears in the endpoint's settings. ``HF_REVISION`` pins the exact commit whose
-code was reviewed, because the model loads with ``trust_remote_code``.
+weights were tested; the model code itself is a reviewed copy in ``indic_asr.py`` (no remote code runs).
 """
 
 from __future__ import annotations
@@ -29,6 +29,7 @@ DECODER = os.environ.get(
 )  # "rnnt" (more accurate) or "ctc" (faster)
 RATE = 16000
 MAX_SECONDS = 30.0
+CACHE_DIR = os.environ.get("HF_CACHE_DIR", "/tmp/hf")
 
 
 def _hf_token() -> str | None:
@@ -51,16 +52,21 @@ def _hf_token() -> str | None:
 
 
 def model_fn(model_dir: str):
+    import sys
+
     import torch
     from huggingface_hub import snapshot_download
-    from transformers import AutoModel
+
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from indic_asr import IndicASRConfig, IndicASRModel  # reviewed copy of the repo's model code
 
     torch.set_num_threads(max(1, os.cpu_count() or 1))
     started = time.monotonic()
-    path = snapshot_download(
-        MODEL_ID, revision=REVISION, token=_hf_token(), cache_dir="/tmp/hf"
-    )
-    model = AutoModel.from_pretrained(path, trust_remote_code=True)
+    path = snapshot_download(MODEL_ID, revision=REVISION, token=_hf_token(), cache_dir=CACHE_DIR)
+    with open(os.path.join(path, "config.json")) as f:
+        cfg = {k: v for k, v in json.load(f).items() if k != "auto_map"}
+    model = IndicASRModel(IndicASRConfig(ts_folder=path, **cfg))
+    model.eval()
     log.info("loaded %s@%s in %.1fs", MODEL_ID, REVISION, time.monotonic() - started)
     # Warm up so the first real request is not slow.
     model(torch.zeros(1, RATE, dtype=torch.float32), LANGUAGE, DECODER)

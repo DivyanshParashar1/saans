@@ -244,6 +244,8 @@ def cmd_local(args, session, sm, rt):
 
     os.environ.setdefault("HF_REVISION", args.revision or "")
     os.environ["HF_SECRET_ID"] = HF_SECRET
+    os.environ.setdefault("AWS_PROFILE", args.profile)  # the handler uses default AWS settings, as on SageMaker
+    os.environ.setdefault("AWS_DEFAULT_REGION", args.region)
     os.environ["STT_DECODER"] = args.decoder
     spec = importlib.util.spec_from_file_location(
         "stt_inference", CODE / "inference.py"

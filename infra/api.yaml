@@ -130,6 +130,7 @@ Resources:
             BatchSize: 10
             BisectBatchOnFunctionError: true
             MaximumRetryAttempts: 3
+            FunctionResponseTypes: [ReportBatchItemFailures]
         VisitEvents:
           Type: DynamoDB
           Properties:
@@ -138,6 +139,7 @@ Resources:
             BatchSize: 10
             BisectBatchOnFunctionError: true
             MaximumRetryAttempts: 3
+            FunctionResponseTypes: [ReportBatchItemFailures]
       Policies:
         - Statement:
             - Sid: ReadTables
@@ -155,7 +157,7 @@ Resources:
               Resource: !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/saans-${Stage}-*/stream/*"
             - Sid: Lake
               Effect: Allow
-              Action: [s3:PutObject, s3:GetObject]
+              Action: [s3:PutObject, s3:GetObject, s3:DeleteObject]
               Resource: !Sub "${DataLakeBucket.Arn}/*"
             - Sid: LakeKey
               Effect: Allow

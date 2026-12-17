@@ -35,6 +35,14 @@ T = TypeVar("T")
 REQUIRED_FINDINGS = ("weight_kg", "temp_c", "spo2", "breath_rate", "cough_days")
 
 
+class MissingFindings(ValueError):
+    """Assessment refused: some protocol facts have no explicit answer yet."""
+
+    def __init__(self, missing: list[str]):
+        self.missing = missing
+        super().__init__(f"missing findings: {', '.join(missing)}")
+
+
 class Measured(Model, Generic[T]):
     """A finding plus where it came from. Only confirmed values are stored in ``Findings``."""
 
@@ -69,10 +77,15 @@ class Findings(Model):
         return out
 
     def to_rules_input(self, age_months: int) -> dict[str, Any]:
-        """The dict ``rules.engine.Findings.from_dict`` takes. Raises if a required finding is missing."""
-        missing = [name for name in REQUIRED_FINDINGS if getattr(self, name) is None]
+        """The dict ``rules.engine.Findings.from_dict`` takes.
+
+        Raises ``MissingFindings`` unless every measurement AND every danger sign, red flag, chest
+        indrawing (and, under 2 months, infant sign) has an explicit answer. An unanswered sign must never
+        be read as "absent": that could hide a referral.
+        """
+        missing = self.missing(age_months)
         if missing:
-            raise ValueError(f"missing findings: {', '.join(missing)}")
+            raise MissingFindings(missing)
 
         def present(signs: dict) -> list[str]:
             return sorted(k.value for k, m in signs.items() if m.value)
@@ -84,7 +97,7 @@ class Findings(Model):
             "spo2": self.spo2.value,
             "breath_rate": self.breath_rate.value,
             "cough_days": self.cough_days.value,
-            "chest_indrawing": bool(self.chest_indrawing and self.chest_indrawing.value),
+            "chest_indrawing": self.chest_indrawing.value,
             "danger_signs": present(self.danger_signs),
             "red_flags": present(self.red_flags),
             "infant_signs": present(self.infant_signs) if age_months < 2 else [],

@@ -210,6 +210,19 @@ def _keep_audio(req, visit, wav: bytes) -> str | None:
     return key
 
 
+def _question_audio(text_hi: str | None) -> str | None:
+    """Saans Didi's voice for the next question; None (the app then shows text only) if speech is off or fails."""
+    if not text_hi:
+        return None
+    from saans.outputs.speech import from_env
+
+    try:
+        speech = from_env()
+        return speech.question_url(text_hi) if speech else None
+    except Exception:  # noqa: BLE001 - a voice failure must not break the visit
+        return None
+
+
 def _intake_turn(req, visit, text, *, wav: bytes | None = None, stt_confidence: float | None = None):
     from saans.agents.intake import run_intake_turn
     from saans.llm.factory import get_model_client
@@ -241,6 +254,7 @@ def _intake_turn(req, visit, text, *, wav: bytes | None = None, stt_confidence: 
     return {
         "visit": visit,
         "questionHi": result.question_hi,
+        "questionAudioUrl": _question_audio(result.question_hi),
         "targetFact": result.target_fact,
         "suggestions": suggestions,
         "done": bool(result.done),

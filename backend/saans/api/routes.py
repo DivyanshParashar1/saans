@@ -1,0 +1,330 @@
+"""Route handlers. Each takes a ``saans.api.app.Request`` and returns data (or ``(status, data)``)."""
+
+from __future__ import annotations
+
+import time
+from typing import Any
+
+from saans.api import findings as F
+from saans.api.errors import bad_request, not_found
+from saans.db.repo import NotFound
+from saans.models.enums import (
+    AgentName,
+    EventType,
+    FindingSource,
+    FollowUpOutcome,
+    MoDiagnosis,
+    MoDisposition,
+    SuggestionStatus,
+    VisitStatus,
+)
+from saans.models.events import AgentRunEvent, EditEvent
+from saans.models.people import Caregiver, Child, Consent
+from saans.models.visit import REQUIRED_FINDINGS, Complaint, MoReview, Referral
+
+
+def _enum(cls, value, name: str):
+    try:
+        return cls(value)
+    except (ValueError, TypeError):
+        raise bad_request(f"{name} must be one of: {', '.join(m.value for m in cls)}") from None
+
+
+def _own_visit(req) -> Any:
+    return req.store.get_visit(req.params["visit_id"])
+
+
+# --- people and places ---
+
+
+def me(req):
+    out = {"worker": req.worker}
+    try:
+        out["facility"] = req.store.get_facility(req.worker.facility_id)
+    except NotFound:
+        pass
+    return out
+
+
+def get_facility(req):
+    return req.store.get_facility(req.params["facility_id"])
+
+
+def find_children(req):
+    phone = req.query.get("phone")
+    if not phone:
+        raise bad_request("phone is required")
+    return [{"caregiver": c, "children": kids} for c, kids in req.store.find_children(phone)]
+
+
+def create_caregiver(req):
+    body = dict(req.json_object())
+    body.pop("caregiverId", None)
+    body["registeredByWorkerId"] = req.worker.worker_id
+    body["registeredAtFacilityId"] = req.worker.facility_id
+    return 201, req.store.put_caregiver(Caregiver.model_validate(body))
+
+
+def create_child(req):
+    body = dict(req.json_object())
+    body.pop("childId", None)
+    child = Child.model_validate(body)
+    req.store.get_caregiver(child.caregiver_id)  # 404 if the caregiver does not exist
+    child.history_summary = Child.model_fields["history_summary"].default_factory()
+    child.home_facility_id = child.home_facility_id or req.worker.facility_id
+    return 201, req.store.put_child(child)
+
+
+def get_child(req):
+    return req.store.get_child(req.params["child_id"])
+
+
+def child_visits(req):
+    try:
+        limit = int(req.query.get("limit", 5))
+    except ValueError:
+        raise bad_request("limit must be a number") from None
+    if limit < 1:
+        raise bad_request("limit must be at least 1")
+    req.store.get_child(req.params["child_id"])
+    return req.store.child_visits(req.params["child_id"], limit=limit)
+
+
+def create_consent(req):
+    body = dict(req.json_object())
+    body.pop("consentId", None)
+    body.setdefault("witnessWorkerId", req.worker.worker_id)
+    consent = Consent.model_validate(body)
+    caregiver = req.store.get_caregiver(consent.caregiver_id)
+    req.store.put_consent(consent)
+    caregiver.active_consent_id = consent.consent_id
+    req.store.put_caregiver(caregiver)
+    return 201, consent
+
+
+# --- visits ---
+
+
+def start_visit(req):
+    body = req.json_object()
+    child_id = body.get("childId")
+    if not child_id:
+        raise bad_request("childId is required")
+    child = req.store.get_child(child_id)
+    consent_id = body.get("consentId")
+    consent = None
+    if consent_id:
+        consent = req.store.get_consent(child.caregiver_id, consent_id)
+    else:
+        caregiver = req.store.get_caregiver(child.caregiver_id)
+        if caregiver.active_consent_id:
+            try:
+                consent = req.store.get_consent(child.caregiver_id, caregiver.active_consent_id)
+            except NotFound:
+                consent = None
+    if consent is not None and not consent.active:
+        consent = None
+    return 201, req.store.start_visit(child, req.worker, consent)
+
+
+def get_visit(req):
+    return _own_visit(req)
+
+
+def visit_events(req):
+    visit = _own_visit(req)
+    raw = req.query.get("type")
+    kind = _enum(EventType, raw.upper(), "type") if raw else None
+    return req.store.events(visit.visit_id, kind)
+
+
+def intake(req):
+    from saans.agents.intake import run_intake_turn
+    from saans.llm.factory import get_model_client
+
+    visit = _own_visit(req)
+    if visit.status != VisitStatus.INTAKE:
+        raise bad_request(f"visit is {visit.status.value}, intake is over")
+    body = req.body if req.body is not None else {}
+    if not isinstance(body, dict):
+        raise bad_request("a JSON object body is required")
+    text = body.get("text")
+    if text is not None and (not isinstance(text, str) or not text.strip()):
+        raise bad_request("text must be a non-empty string")
+    child = req.store.get_child(visit.child_id)
+    caregiver = req.store.get_caregiver(visit.caregiver_id)
+    history = req.store.events(visit.visit_id)
+    result = run_intake_turn(visit, child, caregiver, history, text, get_model_client())
+
+    if text:
+        if visit.complaint is None:
+            visit.complaint = Complaint(transcript=text)
+        else:
+            visit.complaint.transcript = f"{visit.complaint.transcript}\n{text}"
+    if result.target_fact and result.target_fact not in visit.intake.asked_facts:
+        visit.intake.asked_facts.append(result.target_fact)
+    visit.intake.missing_facts = visit.findings.missing(visit.age_months)
+    visit.intake.turns += 1
+    visit.intake.done = bool(result.done)
+    if result.done and visit.status == VisitStatus.INTAKE:
+        req.store.set_status(visit, VisitStatus.EXAM, by=req.worker.worker_id)
+    else:
+        req.store.save_visit(visit)
+    for event in result.events:
+        req.store.add_event(event)
+    suggestions = [e for e in result.events if e.type == EventType.SUGGESTION]
+    return {
+        "visit": visit,
+        "questionHi": result.question_hi,
+        "targetFact": result.target_fact,
+        "suggestions": suggestions,
+        "done": bool(result.done),
+    }
+
+
+def _write_finding(req, visit, label, value, source, event_by) -> None:
+    name, old, new = F.set_finding(visit.findings, label, value, source, event_by)
+    if old != new:
+        req.store.add_event(
+            EditEvent(visit_id=visit.visit_id, field=name, from_value=old, to_value=new, by=event_by)
+        )
+    visit.intake.missing_facts = visit.findings.missing(visit.age_months)
+
+
+def decide_suggestion(req):
+    body = req.json_object()
+    status = _enum(SuggestionStatus, body.get("decision"), "decision")
+    if status == SuggestionStatus.SUGGESTED:
+        raise bad_request("decision must be CONFIRMED or DISMISSED")
+    visit = _own_visit(req)
+    event_id = req.params["event_id"]
+    suggestion = next(
+        (e for e in req.store.events(visit.visit_id, EventType.SUGGESTION) if e.event_id == event_id), None
+    )
+    if suggestion is None:
+        raise not_found(f"suggestion {event_id}")
+    if status == SuggestionStatus.CONFIRMED:
+        _write_finding(
+            req,
+            visit,
+            suggestion.label,
+            suggestion.value,
+            FindingSource.AGENT_SUGGESTED_CONFIRMED,
+            req.worker.worker_id,
+        )
+        req.store.save_visit(visit)
+    req.store.decide_suggestion(visit.visit_id, event_id, status, req.worker.worker_id)
+    return visit
+
+
+def patch_findings(req):
+    body = req.json_object()
+    if "value" not in body:
+        raise bad_request("value is required")
+    source = _enum(FindingSource, body.get("source"), "source")
+    visit = _own_visit(req)
+    _write_finding(req, visit, body.get("field"), body["value"], source, req.worker.worker_id)
+    return req.store.save_visit(visit)
+
+
+def assess(req):
+    from saans.agents.assessment import default_deps, run_assessment
+    from saans.llm.factory import get_model_client
+
+    visit = _own_visit(req)
+    if visit.status in (VisitStatus.CLOSED, VisitStatus.ABANDONED):
+        raise bad_request(f"visit is {visit.status.value}")
+    child = req.store.get_child(visit.child_id)
+    started = time.monotonic()
+    try:
+        result = run_assessment(visit, child, get_model_client(), **default_deps())
+    except ValueError as e:
+        missing = visit.findings.missing(visit.age_months)
+        required = [m for m in missing if m in REQUIRED_FINDINGS]
+        raise bad_request(str(e), missing=required) from e
+    visit.rules = result.rules
+    visit.assessment = result.assessment
+    visit.outputs = result.outputs
+    if visit.needs_referral():
+        try:
+            facility = req.store.get_facility(visit.facility_id)
+            target = facility.referral_facility_id or facility.facility_id
+        except NotFound:
+            target = visit.facility_id
+        visit.referral = Referral(to_facility_id=target)
+    visit.follow_up = visit.plan_follow_up()
+    req.store.set_status(visit, VisitStatus.ASSESSED, by=req.worker.worker_id)
+    a = result.assessment
+    req.store.add_event(
+        AgentRunEvent(
+            visit_id=visit.visit_id,
+            agent=AgentName.ASSESSMENT,
+            model_id=a.model_id,
+            prompt_version=a.prompt_version,
+            latency_ms=a.latency_ms if a.latency_ms is not None else int((time.monotonic() - started) * 1000),
+        )
+    )
+    return visit
+
+
+def set_status(req):
+    status = _enum(VisitStatus, req.json_object().get("status"), "status")
+    return req.store.set_status(_own_visit(req), status, by=req.worker.worker_id)
+
+
+# --- MO board, review, follow-ups ---
+
+
+def board(req):
+    facility_id = req.query.get("facilityId") or req.worker.facility_id
+    return req.store.referral_board(facility_id, req.query_date())
+
+
+def received(req):
+    return req.store.mark_received(req.params["visit_id"], req.worker.worker_id)
+
+
+def mo_review(req):
+    body = req.json_object()
+    review = MoReview(
+        mo_worker_id=req.worker.worker_id,
+        diagnosis=_enum(MoDiagnosis, body.get("diagnosis"), "diagnosis"),
+        disposition=_enum(MoDisposition, body.get("disposition"), "disposition"),
+        note=body.get("note"),
+    )
+    return req.store.record_mo_review(req.params["visit_id"], review)
+
+
+def follow_ups(req):
+    facility_id = req.query.get("facilityId") or req.worker.facility_id
+    return req.store.follow_ups_due(facility_id, req.query_date())
+
+
+def record_follow_up(req):
+    outcome = _enum(FollowUpOutcome, req.json_object().get("outcome"), "outcome")
+    return req.store.record_follow_up(req.params["visit_id"], outcome, req.worker.worker_id)
+
+
+TABLE = [
+    ("GET", "/me", me, False),
+    ("GET", "/facilities/{facility_id}", get_facility, False),
+    ("GET", "/children", find_children, False),
+    ("POST", "/caregivers", create_caregiver, False),
+    ("POST", "/children", create_child, False),
+    ("GET", "/children/{child_id}", get_child, False),
+    ("GET", "/children/{child_id}/visits", child_visits, False),
+    ("POST", "/consents", create_consent, False),
+    ("POST", "/visits", start_visit, False),
+    ("GET", "/visits/{visit_id}", get_visit, False),
+    ("GET", "/visits/{visit_id}/events", visit_events, False),
+    ("POST", "/visits/{visit_id}/intake", intake, False),
+    ("POST", "/visits/{visit_id}/suggestions/{event_id}", decide_suggestion, False),
+    ("PATCH", "/visits/{visit_id}/findings", patch_findings, False),
+    ("POST", "/visits/{visit_id}/assess", assess, False),
+    ("POST", "/visits/{visit_id}/status", set_status, False),
+    ("GET", "/board", board, True),
+    ("POST", "/visits/{visit_id}/received", received, True),
+    ("POST", "/visits/{visit_id}/mo-review", mo_review, True),
+    ("GET", "/follow-ups", follow_ups, False),
+    ("POST", "/visits/{visit_id}/follow-up", record_follow_up, False),
+]

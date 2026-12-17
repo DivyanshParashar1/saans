@@ -138,19 +138,84 @@ def visit_events(req):
     return req.store.events(visit.visit_id, kind)
 
 
-def intake(req):
-    from saans.agents.intake import run_intake_turn
-    from saans.llm.factory import get_model_client
-
+def _intake_visit(req):
     visit = _own_visit(req)
     if visit.status != VisitStatus.INTAKE:
         raise bad_request(f"visit is {visit.status.value}, intake is over")
+    return visit
+
+
+def intake(req):
+    visit = _intake_visit(req)
     body = req.body if req.body is not None else {}
     if not isinstance(body, dict):
         raise bad_request("a JSON object body is required")
     text = body.get("text")
     if text is not None and (not isinstance(text, str) or not text.strip()):
         raise bad_request("text must be a non-empty string")
+    return _intake_turn(req, visit, text)
+
+
+def intake_audio(req):
+    """The caregiver's spoken answer: transcribe it, then run the same intake turn as typed text."""
+    import base64
+    import binascii
+
+    from saans.stt import AudioError, check_wav, get_transcriber
+
+    visit = _intake_visit(req)
+    body = req.json_object()
+    raw = body.get("audioBase64")
+    if not isinstance(raw, str) or not raw:
+        raise bad_request("audioBase64 is required (16 kHz mono 16-bit WAV)")
+    try:
+        wav = base64.b64decode(raw, validate=True)
+        check_wav(wav)
+    except (binascii.Error, ValueError) as e:
+        raise bad_request(str(e) if isinstance(e, AudioError) else "audioBase64 is not valid base64") from e
+    transcriber = get_transcriber()
+    try:
+        heard = transcriber.transcribe(wav, "hi")
+    except Exception:  # noqa: BLE001 - a speech failure must not break the visit: ask her to repeat
+        return {"transcript": None, "heard": False, "error": "speech_unavailable"}
+    if not heard.text:
+        return {"transcript": "", "heard": False}
+    out = _intake_turn(req, visit, heard.text, wav=wav, stt_confidence=heard.confidence)
+    out["transcript"] = heard.text
+    out["heard"] = True
+    out["sttProvider"] = heard.provider
+    out["sttLatencyMs"] = heard.latency_ms
+    return out
+
+
+def _keep_audio(req, visit, wav: bytes) -> str | None:
+    """Store the recording only when the caregiver consented to audio recording."""
+    import os
+
+    bucket = os.environ.get("OUTPUT_BUCKET")
+    if not bucket or not visit.consent_id:
+        return None
+    try:
+        consent = req.store.get_consent(visit.caregiver_id, visit.consent_id)
+    except NotFound:
+        return None
+    if not (consent.active and consent.scopes.audio_recording):
+        return None
+    import boto3
+
+    from saans.ids import new_id
+
+    key = f"visits/{visit.visit_id}/turns/{new_id()}.wav"
+    boto3.client("s3").put_object(Bucket=bucket, Key=key, Body=wav, ContentType="audio/wav")
+    return key
+
+
+def _intake_turn(req, visit, text, *, wav: bytes | None = None, stt_confidence: float | None = None):
+    from saans.agents.intake import run_intake_turn
+    from saans.llm.factory import get_model_client
+    from saans.models.enums import Speaker
+    from saans.models.events import TurnEvent
+
     child = req.store.get_child(visit.child_id)
     caregiver = req.store.get_caregiver(visit.caregiver_id)
     history = req.store.events(visit.visit_id)
@@ -166,7 +231,11 @@ def intake(req):
         req.store.set_status(visit, VisitStatus.EXAM, by=req.worker.worker_id)
     else:
         req.store.save_visit(visit)
+    audio_key = _keep_audio(req, visit, wav) if wav else None
     for event in result.events:
+        if wav and isinstance(event, TurnEvent) and event.speaker == Speaker.CAREGIVER:
+            event.audio_key = audio_key
+            event.stt_confidence = stt_confidence
         req.store.add_event(event)
     suggestions = [e for e in result.events if e.type == EventType.SUGGESTION]
     return {
@@ -314,6 +383,7 @@ TABLE = [
     ("GET", "/visits/{visit_id}", get_visit, False),
     ("GET", "/visits/{visit_id}/events", visit_events, False),
     ("POST", "/visits/{visit_id}/intake", intake, False),
+    ("POST", "/visits/{visit_id}/intake/audio", intake_audio, False),
     ("POST", "/visits/{visit_id}/suggestions/{event_id}", decide_suggestion, False),
     ("PATCH", "/visits/{visit_id}/findings", patch_findings, False),
     ("POST", "/visits/{visit_id}/assess", assess, False),

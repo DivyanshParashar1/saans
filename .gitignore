@@ -5,3 +5,6 @@ Saans Check - hackathon docs.md
 
 # OS
 .DS_Store
+
+# Local Claude Code state (worktrees, settings)
+.claude/

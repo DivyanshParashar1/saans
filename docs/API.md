@@ -1,0 +1,55 @@
+# Saans Check — backend contract (Dec 17, 2026)
+
+Region **ap-southeast-2**. One HTTP API (API Gateway v2) → one Python Lambda (`saans.api.app.handler`),
+Cognito JWT authorizer on every route. Shared code: `backend/rules` and `backend/datagen` are symlinks to
+the rules engine and the training prompts, so serving uses the same prompts as training.
+
+## Routes (JSON, camelCase, errors as `{"error": {"code", "message"}}`)
+
+| Method | Path | Body / query | Returns |
+|---|---|---|---|
+| GET | `/me` | | the signed-in health worker + facility |
+| GET | `/facilities/{facilityId}` | | facility |
+| GET | `/children` | `?phone=` | `[{caregiver, children[]}]` (Find child) |
+| POST | `/caregivers` | caregiver fields | caregiver |
+| POST | `/children` | child fields | child |
+| GET | `/children/{childId}` | | child (with historySummary) |
+| GET | `/children/{childId}/visits` | `?limit=5` | visits, newest first |
+| POST | `/consents` | consent fields | consent |
+| POST | `/visits` | `{childId, consentId?}` | visit (status INTAKE) |
+| GET | `/visits/{visitId}` | | visit |
+| GET | `/visits/{visitId}/events` | `?type=` | events |
+| POST | `/visits/{visitId}/intake` | `{text?}` (omit to start) | `{visit, questionHi, targetFact, suggestions[], done}` |
+| POST | `/visits/{visitId}/suggestions/{eventId}` | `{decision: CONFIRMED\|DISMISSED}` | visit (confirmed value copied into findings, source `AGENT_SUGGESTED_CONFIRMED`) |
+| PATCH | `/visits/{visitId}/findings` | `{field, value, source}` e.g. `breathRate`, `dangerSigns.convulsions` | visit |
+| POST | `/visits/{visitId}/assess` | | visit with rules, assessment, outputs, referral, followUp |
+| POST | `/visits/{visitId}/status` | `{status}` | visit |
+| GET | `/board` | `?facilityId=&date=` | referred visits for the MO |
+| POST | `/visits/{visitId}/received` | | visit |
+| POST | `/visits/{visitId}/mo-review` | `{diagnosis, disposition, note?}` | visit |
+| GET | `/follow-ups` | `?facilityId=&date=` | visits with open follow-ups due by date |
+| POST | `/visits/{visitId}/follow-up` | `{outcome}` | visit |
+
+Optimistic-lock conflicts return **409**; missing items **404**; validation **400**; wrong role **403**
+(MO-only: `/board`, `/received`, `/mo-review`).
+
+## Environment variables
+
+| Name | Used by | Meaning |
+|---|---|---|
+| `SAANS_STAGE` | all | table prefix `saans-{stage}-` (default `dev`) |
+| `MEDGEMMA_ENDPOINT` | agents | SageMaker endpoint name; unset → fake model (dev only) |
+| `GUARDRAIL_ID`, `GUARDRAIL_VERSION` | assessment | Bedrock Guardrail; unset → skipped |
+| `OUTPUT_BUCKET` | assessment | S3 bucket for Polly audio and the family page |
+| `POLLY_VOICE` | assessment | default `Kajal` (neural, hi-IN) |
+| `DATA_BUCKET` | pipeline | S3 data lake (`training/deidentified/…`) |
+| `HMAC_SECRET_ARN` | pipeline | Secrets Manager secret for de-identification keys |
+
+## Module ownership (parallel work)
+
+| Owner | Files |
+|---|---|
+| API | `backend/saans/api/**`, `backend/tests/api/**` |
+| Agents | `backend/saans/agents/**` (except `__init__.py` contract), `backend/saans/llm/**`, `backend/saans/outputs/**`, `backend/tests/agents/**` |
+| Infra | `infra/api.yaml`, `infra/medgemma/**`, `backend/saans/auth/**`, `backend/tests/auth/**`, `infra/README.md` |
+| Pipeline | `backend/saans/pipeline/**`, `backend/tests/pipeline/**` |

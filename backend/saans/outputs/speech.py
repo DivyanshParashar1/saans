@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import html
 import os
 from datetime import timedelta
@@ -14,6 +15,7 @@ from saans.ids import utcnow
 from saans.models.visit import Outputs
 
 QR_VALID_DAYS = 7
+QUESTION_URL_SECONDS = 3600
 MAX_POLLY_CHARS = 2900  # Polly's plain-text limit is 3000
 
 
@@ -66,6 +68,22 @@ class PollySpeech:
             Text=text, OutputFormat="mp3", VoiceId=self.voice, Engine="neural", LanguageCode="hi-IN"
         )
         return resp["AudioStream"].read()
+
+    def question_url(self, text_hi: str) -> str:
+        """A short-lived link to Saans Didi speaking ``text_hi``. Each question is synthesized once and cached
+        in S3 under a hash of the voice and text, so the fixed question bank costs one Polly call per question."""
+        digest = hashlib.sha256(f"{self.voice}|{text_hi}".encode()).hexdigest()[:32]
+        key = f"tts/{self.voice}/{digest}.mp3"
+        try:
+            self._s3.head_object(Bucket=self.bucket, Key=key)
+        except self._s3.exceptions.ClientError as e:
+            if e.response.get("Error", {}).get("Code") not in ("404", "403", "NoSuchKey", "NotFound"):
+                raise
+            audio = self.synthesize([text_hi])
+            self._s3.put_object(Bucket=self.bucket, Key=key, Body=audio, ContentType="audio/mpeg")
+        return self._s3.generate_presigned_url(
+            "get_object", Params={"Bucket": self.bucket, "Key": key}, ExpiresIn=QUESTION_URL_SECONDS
+        )
 
     def render(self, visit_id: str, family_hi: list[str], care_hi: list[str]) -> Outputs:
         """Write ``visits/{visitId}/family.mp3`` and ``family.html``; return their keys and the QR expiry."""

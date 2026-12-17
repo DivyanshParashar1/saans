@@ -64,3 +64,18 @@ def test_from_env(monkeypatch):
     monkeypatch.delenv("GUARDRAIL_ID", raising=False)
     monkeypatch.delenv("OUTPUT_BUCKET", raising=False)
     assert guardrail_from_env() is None and speech_from_env() is None
+
+
+def test_question_audio_is_synthesized_once_and_cached(aws, monkeypatch):
+    speech = PollySpeech("out")
+    calls = []
+    real = speech.synthesize
+    monkeypatch.setattr(speech, "synthesize", lambda lines: calls.append(lines) or real(lines))
+    url1 = speech.question_url("क्या बच्चे को झटके आए?")
+    url2 = speech.question_url("क्या बच्चे को झटके आए?")
+    url3 = speech.question_url("क्या बच्चा दूध पी पा रहा है?")
+    assert len(calls) == 2  # the repeated question came from the cache
+    assert "/tts/Kajal/" in url1 and ("X-Amz-Expires=3600" in url1 or "Expires=" in url1)
+    assert url1.split("?")[0] == url2.split("?")[0] != url3.split("?")[0]
+    keys = [o["Key"] for o in boto3.client("s3").list_objects_v2(Bucket="out")["Contents"]]
+    assert sum(k.startswith("tts/Kajal/") for k in keys) == 2

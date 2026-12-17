@@ -9,7 +9,7 @@ from saans.api import app
 from saans.api.local import seed
 from saans.models.enums import RiskClass, Speaker
 from saans.models.events import SuggestionEvent, TurnEvent
-from saans.models.visit import Assessment, RulesSnapshot
+from saans.models.visit import Assessment, MissingFindings, RulesSnapshot
 
 ANM = "dev-anm-sunita"
 MO = "dev-mo-mehta"
@@ -92,7 +92,7 @@ def api(store, monkeypatch):
 
     def run_assessment(visit, child, model, **deps):
         if a.agents["assess_error"]:
-            raise ValueError(a.agents["assess_error"])
+            raise MissingFindings(a.agents["assess_error"])
         return AssessmentResult(
             rules=RulesSnapshot(risk_class=a.agents["risk"], fired_rules=[], rules_version="t1"),
             assessment=Assessment(

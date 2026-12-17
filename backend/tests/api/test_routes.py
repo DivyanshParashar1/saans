@@ -191,10 +191,10 @@ def test_assess_treat_plans_follow_up(api):
 
 def test_assess_missing_findings_is_400(api):
     vid = api.start_visit()
-    api.agents["assess_error"] = "missing findings: weight_kg"
+    api.agents["assess_error"] = ["weight_kg", "danger_signs.cannot_drink_or_feed"]
     status, body = api.call("POST", f"/visits/{vid}/assess")
     assert status == 400 and "weight_kg" in body["error"]["message"]
-    assert "weight_kg" in body["error"]["missing"]
+    assert body["error"]["missing"] == ["weight_kg", "danger_signs.cannot_drink_or_feed"]
 
 
 def test_status(api):

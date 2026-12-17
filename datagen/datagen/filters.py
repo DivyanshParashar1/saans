@@ -193,6 +193,48 @@ def care_problems(
     return out
 
 
+# Hindi family lines must say the same thing as the class. These catch a model that writes the right class in
+# English but tells the family something else in Hindi.
+_FACILITY_RE = re.compile(r"अस्पताल|पीएचसी|सीएचसी|स्वास्थ्य केंद्र|हेल्थ सेंटर|डॉक्टर|दवाखान")
+_NO_NEED_RE = re.compile(r"(?:ज़रूरत|जरूरत|आवश्यकता)\s*नहीं")
+_STAY_HOME_RE = re.compile(r"घर पर ही|घर पर (?:इलाज|देखभाल) (?:हो|की जा) सकती|अपने आप ठीक")
+# "Nothing to worry about" is fine for a non-urgent evaluation, not for an urgent referral.
+_NO_WORRY_RE = re.compile(r"(?:चिंता|घबराने|डरने)(?: करने)? की (?:कोई )?(?:बात|ज़रूरत|जरूरत) नहीं")
+_URGENT_RE = re.compile(r"तुरंत|अभी|फ़ौरन|फौरन|जल्द से जल्द|जल्दी से जल्दी")
+_CONDITION_RE = re.compile(r"अगर|यदि|जब |(?:^|\s)तो(?:\s|$)")
+_RETURN_RE = re.compile(r"अस्पताल|दिखाने|दिखाइए|वापस|दोबारा|फिर से")
+_DIAGNOSIS_RE = re.compile(r"टीबी|टी\.बी|तपेदिक|क्षय रोग|दमा|अस्थमा|कैंसर|कोरोना|एचआईवी")
+_HOME_CLASSES = ("TREAT", "HOME_CARE")
+
+
+def family_class_problems(lines: Sequence[Any], cls: str) -> list[str]:
+    """The family lines agree with the class: a referral says where to go and never "no need"; home classes
+    never send the family off unconditionally and always say when to come back; no diagnosis is claimed."""
+    texts = [str(x) for x in lines]
+    out: list[str] = []
+    if cls in (*_REFER_CLASSES, "REFER_EVAL"):
+        if not any(_FACILITY_RE.search(t) for t in texts):
+            out.append("family_no_referral")
+        urgent = cls in _REFER_CLASSES
+        if any(
+            _STAY_HOME_RE.search(t)
+            or (_FACILITY_RE.search(t) and _NO_NEED_RE.search(t))
+            or (urgent and _NO_WORRY_RE.search(t))
+            for t in texts
+        ):
+            out.append("family_downgrades_referral")
+    if cls in _HOME_CLASSES:
+        if any(
+            _URGENT_RE.search(t) and _FACILITY_RE.search(t) and not _CONDITION_RE.search(t) for t in texts
+        ):
+            out.append("family_overrefers")
+        if not any(_CONDITION_RE.search(t) and _RETURN_RE.search(t) for t in texts):
+            out.append("family_no_return_advice")
+    if any(_DIAGNOSIS_RE.search(t) for t in texts):
+        out.append("family_diagnosis_claim")
+    return out
+
+
 def class_problems(slip: dict[str, Any], cls: str, discuss_with_mo: bool) -> list[str]:
     own = CLASS_PHRASES[cls]
     other = [p for c, ps in CLASS_PHRASES.items() if c != cls for p in ps]
@@ -242,6 +284,7 @@ def slip_reasons(
     reasons += family_line_problems(
         slip["family_hi"], cfg.max_family_line_words, cfg.min_devanagari_ratio_line
     )
+    reasons += family_class_problems(slip["family_hi"], case["cls"])
     reasons += care_problems(
         slip["care_hi"],
         case["cls"],

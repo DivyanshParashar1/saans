@@ -400,7 +400,9 @@ def render_slip(facts: dict[str, Any], rng: random.Random) -> dict[str, Any]:
         note += " Discuss with the Medical Officer before treatment."
     lines = FAMILY_HI[cls]
     k = rng.choice([4, 5, 6])
-    keep = sorted(rng.sample(range(len(lines)), k))
+    # Always keep the "go to hospital if ..." advice every slip must have (the line with "तो").
+    must = next(i for i, ln in enumerate(lines) if " तो " in ln)
+    keep = sorted([*rng.sample([i for i in range(len(lines)) if i != must], k - 1), must])
     care = CARE_HI[cls]
     care_keep = sorted(rng.sample(range(len(care)), rng.choice([2, 3, 4])))
     return {

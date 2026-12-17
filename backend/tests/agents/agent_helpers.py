@@ -6,6 +6,7 @@ from saans.models.enums import (
     ConditionSource,
     DangerSign,
     FindingSource,
+    RedFlag,
     RiskClass,
 )
 from saans.models.people import Condition, HistorySummary
@@ -43,7 +44,7 @@ def make_findings(*, breath=40, spo2=97, temp=37.5, weight=9.0, cough=3, indrawi
     for s in DangerSign:
         f.danger_signs[s] = m(s.value in signs, FindingSource.CAREGIVER_ANSWER)
     for s in flags:
-        f.red_flags[s] = m(True, FindingSource.WORKER_OBSERVED)
+        f.red_flags[RedFlag(s)] = m(True, FindingSource.WORKER_OBSERVED)
     return f
 
 

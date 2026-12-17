@@ -31,7 +31,10 @@ from saans.models.enums import (
 from saans.models.people import Caregiver, Child, Consent, ConsentScopes, Facility, HealthWorker, Place
 
 
-def seed(store: Store) -> dict[str, str]:
+def seed(store: Store, put_worker=None) -> dict[str, str]:
+    """Demo data. ``put_worker`` (HealthWorker -> HealthWorker) lets a deployment create the sign-in
+    user and return the worker with its real id; default stores the worker with its dev id."""
+    put_worker = put_worker or store.put_worker
     place = Place(village="Rampur", block="Sadar", district="Sitapur", state="Uttar Pradesh")
     phc = store.put_facility(
         Facility(
@@ -52,7 +55,7 @@ def seed(store: Store) -> dict[str, str]:
             referral_facility_id=phc.facility_id,
         )
     )
-    anm = store.put_worker(
+    anm = put_worker(
         HealthWorker(
             worker_id="dev-anm-sunita",
             phone="9811111111",
@@ -63,7 +66,7 @@ def seed(store: Store) -> dict[str, str]:
             facility_id=sub.facility_id,
         )
     )
-    mo = store.put_worker(
+    mo = put_worker(
         HealthWorker(
             worker_id="dev-mo-mehta",
             phone="9822222222",
@@ -117,7 +120,7 @@ def seed(store: Store) -> dict[str, str]:
     store.put_caregiver(mother)
     return {
         "ANM (Sunita) workerId": anm.worker_id,
-        "MO (Dr. Mehta) workerId": mo.worker_id,
+        "MO (Mehta) workerId": mo.worker_id,
         "sub-centre facilityId": sub.facility_id,
         "PHC facilityId": phc.facility_id,
         "mother phone": mother.phone,

@@ -24,7 +24,7 @@ from saans.models.enums import (
 )
 
 
-def _e164(v: str | None) -> str | None:
+def normalize_phone(v: str | None) -> str | None:
     """Indian numbers in E.164: '98xxxxxxxx' or '098…' or '+91 98…' → '+9198…'."""
     if v is None:
         return None
@@ -56,7 +56,7 @@ class Facility(Item):
     has_icu: bool = False
     phone: str | None = None
 
-    _phone = field_validator("phone")(_e164)
+    _phone = field_validator("phone")(normalize_phone)
 
 
 class HealthWorker(Item):
@@ -72,7 +72,7 @@ class HealthWorker(Item):
     active: bool = True
     last_login_at: datetime | None = None
 
-    _phone = field_validator("phone")(_e164)
+    _phone = field_validator("phone")(normalize_phone)
 
 
 class Caregiver(Item):
@@ -89,7 +89,7 @@ class Caregiver(Item):
     registered_by_worker_id: str
     registered_at_facility_id: str
 
-    _phone = field_validator("phone", "alt_phone")(_e164)
+    _phone = field_validator("phone", "alt_phone")(normalize_phone)
 
 
 class Condition(Model):

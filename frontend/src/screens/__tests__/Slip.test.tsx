@@ -11,7 +11,7 @@ import type { Visit } from "../../api/types";
 import Slip from "../Slip";
 
 vi.mock("../../api/client", () => ({
-  api: { getVisit: vi.fn(), getChild: vi.fn() },
+  api: { getVisit: vi.fn(), getChild: vi.fn(), facility: vi.fn() },
   ApiError: class extends Error {},
   getDevWorker: () => null,
   setDevWorker: () => {},
@@ -36,6 +36,9 @@ function renderIt() {
 beforeEach(() => {
   vi.mocked(api.getVisit).mockResolvedValue(visit);
   vi.mocked(api.getChild).mockResolvedValue(children[0].children[0] as never);
+  vi.mocked(api.facility).mockImplementation(async (id: string) =>
+    ({ facilityId: id, name: id === visit.referral!.toFacilityId ? "PHC Rampur" : "SC Kheri" }) as never,
+  );
 });
 
 test("renders findings, rules, MO note and the referral facility", async () => {
@@ -46,7 +49,7 @@ test("renders findings, rules, MO note and the referral facility", async () => {
   expect(slip).toHaveTextContent("Convulsions (fits)");
   expect(slip).toHaveTextContent("Breathing 56/min is fast for age 8 months");
   expect(slip).toHaveTextContent("Protocol condition: Severe pneumonia or very severe disease");
-  expect(slip).toHaveTextContent(visit.referral!.toFacilityId);
+  expect(await screen.findByText(/PHC Rampur/)).toBeInTheDocument();
   expect(slip).toHaveTextContent(/QR code \(not available\)/);
 });
 

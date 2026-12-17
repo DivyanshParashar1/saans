@@ -1,12 +1,25 @@
 // 12 Referral slip (ui/Slip.dc.html): printable A4, black and white safe.
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
+import { api } from "../api/client";
 import { useAuth } from "../auth";
 import { ErrorBox, Layout, workerName } from "../components/Layout";
 import { PATHS } from "../App";
 import { useT } from "../i18n";
 import { CLASS_INFO, factLabel } from "../labels";
 import { useVisit } from "../useVisit";
-import type { Measured } from "../api/types";
+import type { Facility, Measured } from "../api/types";
+
+/** Facility names by id, fetched once each; falls back to the id. */
+function useFacilityNames(ids: (string | undefined)[]): Record<string, string> {
+  const [names, setNames] = useState<Record<string, string>>({});
+  const key = ids.filter(Boolean).join(",");
+  useEffect(() => {
+    for (const id of key.split(",").filter(Boolean))
+      api.facility(id).then((f: Facility) => setNames((n) => ({ ...n, [id]: f.name })), () => {});
+  }, [key]);
+  return names;
+}
 
 const S = {
   hi: {
@@ -76,6 +89,7 @@ export default function Slip() {
   const t = useT(S);
   const { me } = useAuth();
   const { visitId, visit, child, error } = useVisit();
+  const facNames = useFacilityNames([visit?.facilityId, visit?.referral?.toFacilityId]);
 
   if (error && !visit)
     return (
@@ -100,9 +114,9 @@ export default function Slip() {
 
   const mine = me?.worker.workerId === visit.workerId;
   const refWorker = mine && me ? workerName("en", me.worker) : visit.workerId;
-  const fromFac = me?.facility?.facilityId === visit.facilityId ? me.facility!.name : visit.facilityId;
+  const fromFac = facNames[visit.facilityId] ?? visit.facilityId;
   const toId = referral?.toFacilityId;
-  const toFac = toId && me?.facility?.facilityId === toId ? me.facility!.name : toId;
+  const toFac = toId ? (facNames[toId] ?? toId) : undefined;
   const url = visit.outputs?.familyPageUrl;
   const sex = child ? (SEX[child.sex] ?? child.sex) : "";
 

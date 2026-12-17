@@ -5,6 +5,7 @@
 import type {
   AudioIntakeResponse,
   Caregiver,
+  Facility,
   Child,
   FamilyMatch,
   FindingSource,
@@ -77,6 +78,8 @@ const q = (params: Record<string, string | number | undefined>) => {
 
 export const api = {
   me: () => request<Me>("GET", "/me"),
+
+  facility: (facilityId: string) => request<Facility>("GET", `/facilities/${facilityId}`),
 
   findChildren: (phone: string) => request<FamilyMatch[]>("GET", `/children${q({ phone })}`),
   createCaregiver: (c: { phone: string; name: string; nameHi?: string; relation?: string; place: Place }) =>

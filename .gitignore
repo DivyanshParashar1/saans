@@ -8,3 +8,7 @@ Saans Check - hackathon docs.md
 
 # Local Claude Code state (worktrees, settings)
 .claude/
+
+# Deploy
+infra/.demo-credentials
+infra/.aws-sam/

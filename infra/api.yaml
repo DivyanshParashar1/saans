@@ -23,6 +23,10 @@ Parameters:
     Type: String
     Default: saans-stt
     Description: IndicConformer speech-to-text endpoint (infra/stt)
+  WebOrigin:
+    Type: String
+    Default: "http://localhost:5173"
+    Description: Origin of the web app allowed by CORS (the Amplify site), no trailing slash
   GuardrailId:
     Type: String
     Default: ""
@@ -45,7 +49,7 @@ Resources:
     Type: AWS::Serverless::HttpApi
     Properties:
       CorsConfiguration:
-        AllowOrigins: ["*"]
+        AllowOrigins: [!Ref WebOrigin, "http://localhost:5173"]
         AllowMethods: [GET, POST, PATCH, PUT, DELETE, OPTIONS]
         AllowHeaders: [authorization, content-type]
         MaxAge: 600

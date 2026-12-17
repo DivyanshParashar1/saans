@@ -6,9 +6,9 @@ from pathlib import Path
 import pytest
 from pydantic import TypeAdapter
 
-from saans.models.enums import DangerSign, FindingSource, RiskClass
+from saans.models.enums import DangerSign, FindingSource, RedFlag, RiskClass
 from saans.models.events import StatusEvent, SuggestionEvent, TurnEvent, VisitEvent
-from saans.models.visit import Findings, Measured, Referral, RulesSnapshot, Visit
+from saans.models.visit import Findings, Measured, MissingFindings, Referral, RulesSnapshot, Visit
 
 ENGINE = Path(__file__).resolve().parents[2] / "datagen" / "rules" / "engine.py"
 
@@ -33,6 +33,8 @@ def full_findings(**over):
         weight_kg=m(8.4),
         cough_days=m(3, FindingSource.CAREGIVER_ANSWER),
         chest_indrawing=m(False, FindingSource.WORKER_OBSERVED),
+        danger_signs={s: m(False, FindingSource.CAREGIVER_ANSWER) for s in DangerSign},
+        red_flags={s: m(False, FindingSource.WORKER_OBSERVED) for s in RedFlag},
     )
     return f.model_copy(update=over)
 
@@ -78,6 +80,25 @@ def test_rules_input_feeds_the_engine():
 def test_rules_input_needs_required_findings():
     with pytest.raises(ValueError, match="breath_rate"):
         Findings(spo2=m(95)).to_rules_input(age_months=9)
+
+
+def test_unanswered_sign_blocks_the_rules():
+    """An unanswered danger sign must never be read as 'absent'."""
+    f = full_findings()
+    del f.danger_signs[DangerSign.CANNOT_DRINK_OR_FEED]
+    with pytest.raises(MissingFindings) as e:
+        f.to_rules_input(age_months=9)
+    assert e.value.missing == ["danger_signs.cannot_drink_or_feed"]
+    f.chest_indrawing = None
+    with pytest.raises(MissingFindings, match="chest_indrawing"):
+        f.to_rules_input(age_months=9)
+
+
+def test_infant_signs_required_only_under_two_months():
+    f = full_findings()
+    f.to_rules_input(age_months=9)
+    with pytest.raises(MissingFindings, match="infant_signs.reduced_movement"):
+        f.to_rules_input(age_months=1)
 
 
 def test_index_attributes_are_sparse_and_computed():

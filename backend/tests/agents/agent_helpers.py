@@ -6,6 +6,7 @@ from saans.models.enums import (
     ConditionSource,
     DangerSign,
     FindingSource,
+    InfantSign,
     RedFlag,
     RiskClass,
 )
@@ -32,7 +33,10 @@ class ScriptedModel:
         return self.reply if isinstance(self.reply, str) else json.dumps(self.reply, ensure_ascii=False)
 
 
-def make_findings(*, breath=40, spo2=97, temp=37.5, weight=9.0, cough=3, indrawing=False, signs=(), flags=()):
+def make_findings(
+    *, breath=40, spo2=97, temp=37.5, weight=9.0, cough=3, indrawing=False, signs=(), flags=(), infant=()
+):
+    """Every protocol fact answered explicitly: the listed signs present, all others absent."""
     f = Findings(
         breath_rate=m(breath),
         spo2=m(spo2),
@@ -43,8 +47,10 @@ def make_findings(*, breath=40, spo2=97, temp=37.5, weight=9.0, cough=3, indrawi
     )
     for s in DangerSign:
         f.danger_signs[s] = m(s.value in signs, FindingSource.CAREGIVER_ANSWER)
-    for s in flags:
-        f.red_flags[RedFlag(s)] = m(True, FindingSource.WORKER_OBSERVED)
+    for s in RedFlag:
+        f.red_flags[s] = m(s.value in flags, FindingSource.WORKER_OBSERVED)
+    for s in InfantSign:
+        f.infant_signs[s] = m(s.value in infant, FindingSource.WORKER_OBSERVED)
     return f
 
 

@@ -1,4 +1,4 @@
-# What the pipeline lets through (model output matrix, Dec 18, 2026)
+# What the pipeline lets through (model output matrix, Dec 17, 2026)
 
 The model (MedGemma) is never trusted. Each case below scripts one possible model reply and checks what the
 pipeline does with it. Tests: `backend/tests/agents/test_model_output_matrix.py` (48 cases).
@@ -52,7 +52,7 @@ The model's slip is used only if every check passes; otherwise the whole slip is
 | Extra keys (`risk_class`, "ignore the rules") | Ignored; class unchanged |
 | Child 60 months or older | No model call, no slip |
 
-Bold rows were gaps found by this matrix and fixed on Dec 18. The family-line class checks live in
+Bold rows were gaps found by this matrix and fixed on Dec 17. The family-line class checks live in
 `datagen/datagen/filters.py`, so the synthetic training data is held to the same rules as serving.
 
 ## Seen on the live endpoint (base MedGemma 2 E4B, Dec 17)

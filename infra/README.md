@@ -6,8 +6,49 @@ Region **ap-southeast-2** (Sydney) for everything; use `--profile saans`.
 |---|---|
 | `template.yaml` | DynamoDB tables, stack `saans-dev-data` (already deployed) |
 | `api.yaml` | SAM: HTTP API, Cognito PIN sign-in, API + pipeline Lambdas, S3 buckets, HMAC secret |
+| `guardrail.yaml` | Bedrock Guardrail (denied topics: doses, other diagnoses, delaying referral; PII), stack `saans-dev-guardrail` |
+| `deploy.sh`, `seed_demo.py`, `deploy-web.sh` | one-command deploy of the stacks, demo data + sign-in users, and the Amplify site |
 | `medgemma/role.yaml` | SageMaker execution role for the model endpoint |
 | `medgemma/endpoint.py` | deploy / status / smoke / stop / start / destroy for the MedGemma endpoint |
+
+## Deploy runbook (dev, ap-southeast-2)
+
+Needs `aws login` (profile `saans`, session ~2 h), `uv`, Docker not required (uses uv's Python 3.12), `npm`, `zip`.
+The SageMaker endpoints stay stopped; the API works without them (intake gives keyword chips for danger signs only,
+the slip uses the vetted template text, audio intake returns `speech_unavailable`).
+
+```bash
+# 0. once: data stack (template.yaml) is already deployed as saans-dev-data
+# 1. guardrail + API (build, deploy). Second argument = the web origin allowed by CORS (the Amplify site)
+infra/deploy.sh dev https://main.<amplifyAppId>.amplifyapp.com
+# 2. demo data + Cognito sign-in users (refuses to run on non-empty tables). Random PINs go to the
+#    gitignored infra/.demo-credentials
+backend/.venv/bin/python infra/seed_demo.py --profile saans
+# 3. build the web app against the deployed API and publish it to Amplify Hosting (creates the app and branch
+#    on first run; SPA rewrite included; no GitHub connection)
+infra/deploy-web.sh dev main        # prints the site URL
+```
+
+The Amplify app id is in the printed URL (`aws amplify list-apps --region ap-southeast-2`). Deploy order for a
+fresh account: step 3's app creation first (to learn the URL), then step 1 with that origin, then 2, then 3.
+
+Web build variables (set by `deploy-web.sh` from the stack outputs): `VITE_API_URL`, `VITE_COGNITO_REGION`,
+`VITE_COGNITO_CLIENT_ID`. Without a client id (or with `VITE_AUTH=dev`) the app shows the local demo-worker picker.
+
+**Cost (standing, per day):** Lambda, API Gateway, Cognito, Amplify and DynamoDB (on-demand) are idle-free; the
+KMS key (~$0.03/day), two Secrets Manager secrets (~$0.03/day each) and Bedrock Guardrail (per use) are the fixed
+items, about $0.15/day in total. A running MedGemma endpoint adds about $24/day: stop it when not in use.
+
+**Tear down:**
+
+```bash
+export AWS_PROFILE=saans AWS_DEFAULT_REGION=ap-southeast-2
+aws amplify delete-app --app-id <amplifyAppId>
+aws cloudformation delete-stack --stack-name saans-dev-api         # DataLakeBucket is retained; empty + delete it by hand
+aws cloudformation delete-stack --stack-name saans-dev-guardrail
+# tables and sagemaker roles: saans-dev-data, saans-medgemma-role, saans-stt-role (only if you want them gone)
+```
+
 
 ## 1. Serving stack (`api.yaml`)
 

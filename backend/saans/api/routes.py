@@ -20,7 +20,7 @@ from saans.models.enums import (
 )
 from saans.models.events import AgentRunEvent, EditEvent
 from saans.models.people import Caregiver, Child, Consent
-from saans.models.visit import Complaint, MoReview, Referral
+from saans.models.visit import REQUIRED_FINDINGS, Complaint, MoReview, Referral
 
 
 def _enum(cls, value, name: str):
@@ -240,7 +240,7 @@ def assess(req):
         result = run_assessment(visit, child, get_model_client(), **default_deps())
     except ValueError as e:
         missing = visit.findings.missing(visit.age_months)
-        required = [m for m in missing if m in F._SCALARS]
+        required = [m for m in missing if m in REQUIRED_FINDINGS]
         raise bad_request(str(e), missing=required) from e
     visit.rules = result.rules
     visit.assessment = result.assessment

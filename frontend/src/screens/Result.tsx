@@ -5,7 +5,7 @@ import { api } from "../api/client";
 import { ErrorBox, Layout } from "../components/Layout";
 import { PATHS } from "../App";
 import { fmt, useLang, useT } from "../i18n";
-import { CLASS_INFO } from "../labels";
+import { CLASS_INFO, ESCALATION_HI } from "../labels";
 import { childName, useVisit } from "../useVisit";
 
 const S = {
@@ -112,8 +112,17 @@ export default function Result() {
           <h2 style={{ fontSize: 26, color: "#5A3A00" }}>⚠ {t.escT}</h2>
           <ul style={{ margin: "8px 0 0", paddingLeft: 24, fontSize: 24, fontWeight: 700, color: "#2B2118" }}>
             {assessment.escalations.map((e) => (
-              <li key={e.code} lang="en">
-                {e.reasonEn}
+              <li key={e.code}>
+                {lang === "hi" && ESCALATION_HI[e.code] ? (
+                  <>
+                    <span lang="hi">{ESCALATION_HI[e.code]}</span>
+                    <div lang="en" style={{ fontSize: 18, fontWeight: 600, color: "#5C4B38" }}>
+                      {e.reasonEn}
+                    </div>
+                  </>
+                ) : (
+                  <span lang="en">{e.reasonEn}</span>
+                )}
               </li>
             ))}
           </ul>

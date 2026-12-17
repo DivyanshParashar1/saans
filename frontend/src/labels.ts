@@ -5,7 +5,8 @@ import type { Findings, Measured, RiskClass } from "./api/types";
 export interface FactLabel {
   hi: string;
   en: string;
-  /** question the worker asks the mother, for facts she answers */
+  /** Question the worker asks the mother, for facts she answers. Phrase it so that "yes" means the sign
+   *  IS present: the yes/no buttons record the sign's value directly. */
   askHi?: string;
   askEn?: string;
   /** who answers: the mother, or the worker by looking/measuring */
@@ -22,8 +23,8 @@ export const FACTS: Record<string, FactLabel> = {
   "danger_signs.cannot_drink_or_feed": {
     hi: "दूध/पानी नहीं पी पा रहा",
     en: "Cannot drink or breastfeed",
-    askHi: "क्या बच्चा दूध या पानी पी पा रहा है?",
-    askEn: "Can the child drink or breastfeed?",
+    askHi: "क्या बच्चा दूध या पानी बिल्कुल नहीं पी पा रहा है?",
+    askEn: "Is the child unable to drink or breastfeed at all?",
     by: "mother",
   },
   "danger_signs.vomits_everything": {
@@ -83,6 +84,15 @@ export function findingFor(f: Findings, label: string): Measured | undefined {
   }
   return f[CAMEL[head]] as Measured | undefined;
 }
+
+/** Hindi heading for each escalation the assessment agent can raise; the backend's reasonEn gives the detail. */
+export const ESCALATION_HI: Record<string, string> = {
+  DISCUSS_WITH_MO: "चिकित्सा अधिकारी (डॉक्टर) से बात करें",
+  RECHECK_BREATH_COUNT: "साँस दोबारा गिनें: गिनती सीमा के बहुत पास है",
+  RECHECK_SPO2: "ऑक्सीजन (SpO2) दोबारा नापें: रीडिंग सीमा के पास है",
+  INCONSISTENT_ANSWERS: "कुछ जवाब आपस में मेल नहीं खाते: दोबारा पूछें",
+  HISTORY_RISK: "बच्चे का पिछला रिकॉर्ड जोखिम दिखाता है",
+};
 
 export const CLASS_INFO: Record<RiskClass, { hi: string; en: string; color: string; bg: string; refer: boolean }> = {
   REFER_URGENT: { hi: "तुरंत बड़े अस्पताल भेजें", en: "Refer urgently", color: "#fff", bg: "#B42318", refer: true },

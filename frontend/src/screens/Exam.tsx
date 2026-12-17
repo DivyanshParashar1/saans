@@ -5,7 +5,7 @@ import { api } from "../api/client";
 import type { FindingSource } from "../api/types";
 import { Didi } from "../components/Didi";
 import { ErrorBox, Layout } from "../components/Layout";
-import { fmt, useT } from "../i18n";
+import { fmt, useLang, useT } from "../i18n";
 import { PATHS } from "../App";
 import { childName, useVisit } from "../useVisit";
 import { AskStep, CountStep, NumberStep, PictureStep } from "./parts/ExamSteps";
@@ -46,6 +46,7 @@ const Arrow = ({ d }: { d: string }) => (
 
 export default function Exam() {
   const t = useT(S);
+  const { lang } = useLang();
   const { step } = useParams();
   const { visitId, visit, setVisit, child, error } = useVisit();
   const [saveError, setSaveError] = useState<unknown>(null);
@@ -78,7 +79,7 @@ export default function Exam() {
     );
   }
 
-  const name = childName(child, "hi");
+  const name = childName(child, lang);
   const goBack = idx === 0 ? PATHS.speak(visitId) : PATHS.exam(visitId, STEPS[idx - 1]);
   const goNext = idx === STEPS.length - 1 ? PATHS.review(visitId) : PATHS.exam(visitId, STEPS[idx + 1]);
   const pct = Math.round(((idx + 1) / STEPS.length) * 100);

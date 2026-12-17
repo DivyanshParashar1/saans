@@ -167,6 +167,7 @@ def cmd_deploy(args, session, sm, rt):
                 "InitialInstanceCount": 1,
                 "ContainerStartupHealthCheckTimeoutInSeconds": STARTUP_TIMEOUT_S,
                 "ModelDataDownloadTimeoutInSeconds": 600,
+                "VolumeSizeInGB": 30,  # room for the 2.4 GB weights downloaded at startup
             }
         ],
     )

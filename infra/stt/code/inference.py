@@ -58,7 +58,10 @@ def model_fn(model_dir: str):
     from huggingface_hub import snapshot_download
 
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-    from indic_asr import IndicASRConfig, IndicASRModel  # reviewed copy of the repo's model code
+    from indic_asr import (  # reviewed copy of the repo's model code
+        IndicASRConfig,
+        IndicASRModel,
+    )
 
     torch.set_num_threads(max(1, os.cpu_count() or 1))
     started = time.monotonic()

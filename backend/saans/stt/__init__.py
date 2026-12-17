@@ -99,7 +99,6 @@ class SageMakerTranscriber:
             EndpointName=self.endpoint,
             ContentType="audio/wav",
             Accept="application/json",
-            CustomAttributes=f"language={language}",
             Body=wav,
         )
         data = json.loads(resp["Body"].read())

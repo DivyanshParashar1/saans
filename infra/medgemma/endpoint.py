@@ -1,0 +1,186 @@
+#!/usr/bin/env python3.11
+"""Deploy and operate the MedGemma SageMaker endpoint (ap-southeast-2).
+
+    python endpoint.py deploy     # create model + endpoint config + endpoint (HF token read from Secrets Manager)
+    python endpoint.py status
+    python endpoint.py smoke      # one Hindi chat call
+    python endpoint.py stop       # delete the endpoint only (keeps model + config); stops the ~$1/h charge
+    python endpoint.py start      # recreate the endpoint from the kept config
+    python endpoint.py destroy    # delete endpoint, config and model
+
+The endpoint speaks the OpenAI chat format: {"messages": [...], "max_tokens", "temperature"} in,
+choices[0].message.content out (vLLM container).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import time
+
+import boto3
+from botocore.config import Config
+from botocore.exceptions import ClientError
+
+ENDPOINT = "saans-medgemma"
+MODEL = "saans-medgemma-model"
+CONFIG = "saans-medgemma-config"
+ROLE_STACK = "saans-medgemma-role"
+HF_MODEL_ID = "google/medgemma-2-E4B-it"
+HF_SECRET = "saans/hf-token"
+INSTANCE = "ml.g6.xlarge"
+# SageMaker vLLM deep-learning container; the same image JumpStart uses for huggingface-vlm-gemma-4-e4b-it.
+IMAGE = "763104351884.dkr.ecr.{region}.amazonaws.com/vllm:0.19.1-gpu-py312-cu129-ubuntu22.04-sagemaker"
+STARTUP_TIMEOUT_S = 1800  # image pull + weights download + vLLM warm-up
+
+
+def clients(profile: str, region: str):
+    s = boto3.Session(profile_name=profile, region_name=region)
+    rt = s.client("sagemaker-runtime", config=Config(read_timeout=180, retries={"max_attempts": 1}))
+    return s, s.client("sagemaker"), rt
+
+
+def exists(fn, **kw) -> bool:
+    try:
+        fn(**kw)
+        return True
+    except ClientError as e:
+        if (
+            "Could not find" in e.response["Error"]["Message"]
+            or e.response["Error"]["Code"] == "ValidationException"
+        ):
+            return False
+        raise
+
+
+def role_arn(session, args) -> str:
+    if args.role_arn:
+        return args.role_arn
+    cf = session.client("cloudformation")
+    outs = cf.describe_stacks(StackName=ROLE_STACK)["Stacks"][0]["Outputs"]
+    return next(o["OutputValue"] for o in outs if o["OutputKey"] == "RoleArn")
+
+
+def cmd_deploy(args, session, sm, rt):
+    if exists(sm.describe_endpoint, EndpointName=args.endpoint_name):
+        sys.exit(f"endpoint {args.endpoint_name} already exists; run `stop` first (or `destroy`)")
+    token = session.client("secretsmanager").get_secret_value(SecretId=HF_SECRET)["SecretString"].strip()
+    env = {
+        "SM_VLLM_MODEL": args.hf_model_id,
+        "HF_MODEL_ID": args.hf_model_id,
+        "HF_TOKEN": token,
+        "SM_VLLM_DTYPE": "bfloat16",
+        "SM_VLLM_MAX_MODEL_LEN": "8192",
+        "SM_VLLM_GPU_MEMORY_UTILIZATION": "0.90",
+    }
+    for kind, name, fn in (("config", CONFIG, sm.delete_endpoint_config), ("model", MODEL, sm.delete_model)):
+        try:
+            fn(**{"EndpointConfigName" if kind == "config" else "ModelName": name})
+            print(f"replaced existing {kind} {name}")
+        except ClientError:
+            pass
+    sm.create_model(
+        ModelName=MODEL,
+        ExecutionRoleArn=role_arn(session, args),
+        PrimaryContainer={"Image": IMAGE.format(region=args.region), "Environment": env},
+    )
+    sm.create_endpoint_config(
+        EndpointConfigName=CONFIG,
+        ProductionVariants=[
+            {
+                "VariantName": "AllTraffic",
+                "ModelName": MODEL,
+                "InstanceType": args.instance_type,
+                "InitialInstanceCount": 1,
+                "ContainerStartupHealthCheckTimeoutInSeconds": STARTUP_TIMEOUT_S,
+                "ModelDataDownloadTimeoutInSeconds": STARTUP_TIMEOUT_S,
+            }
+        ],
+    )
+    sm.create_endpoint(EndpointName=args.endpoint_name, EndpointConfigName=CONFIG)
+    print("endpoint creating (10-25 min); waiting. Ctrl-C is safe, check with `status`.")
+    wait(sm, args.endpoint_name)
+
+
+def wait(sm, name: str) -> None:
+    sm.get_waiter("endpoint_in_service").wait(
+        EndpointName=name, WaiterConfig={"Delay": 30, "MaxAttempts": STARTUP_TIMEOUT_S // 30 + 20}
+    )
+    print("InService")
+
+
+def cmd_status(args, session, sm, rt):
+    try:
+        d = sm.describe_endpoint(EndpointName=args.endpoint_name)
+    except ClientError:
+        print(
+            f"{args.endpoint_name}: not deployed (model: {exists(sm.describe_model, ModelName=MODEL)}, "
+            f"config: {exists(sm.describe_endpoint_config, EndpointConfigName=CONFIG)})"
+        )
+        return
+    print(f"{args.endpoint_name}: {d['EndpointStatus']}")
+    if d.get("FailureReason"):
+        print("failure:", d["FailureReason"])
+
+
+def cmd_stop(args, session, sm, rt):
+    sm.delete_endpoint(EndpointName=args.endpoint_name)
+    print("endpoint deleting; model and config kept. `start` recreates it.")
+
+
+def cmd_start(args, session, sm, rt):
+    if not exists(sm.describe_endpoint_config, EndpointConfigName=CONFIG):
+        sys.exit("no kept endpoint config; run `deploy`")
+    sm.create_endpoint(EndpointName=args.endpoint_name, EndpointConfigName=CONFIG)
+    print("endpoint creating; waiting.")
+    wait(sm, args.endpoint_name)
+
+
+def cmd_destroy(args, session, sm, rt):
+    for fn, kw in (
+        (sm.delete_endpoint, {"EndpointName": args.endpoint_name}),
+        (sm.delete_endpoint_config, {"EndpointConfigName": CONFIG}),
+        (sm.delete_model, {"ModelName": MODEL}),
+    ):
+        try:
+            fn(**kw)
+        except ClientError as e:
+            print("skip:", e.response["Error"]["Message"])
+    print("deleted")
+
+
+def cmd_smoke(args, session, sm, rt):
+    body = {
+        "messages": [
+            {"role": "system", "content": "आप एक सहायक स्वास्थ्य सहायक हैं। हिंदी में छोटा उत्तर दें।"},
+            {"role": "user", "content": "बच्चे को तीन दिन से खांसी है और वह तेज़ साँस ले रहा है। मुझे क्या पूछना चाहिए?"},
+        ],
+        "max_tokens": 200,
+        "temperature": 0.2,
+    }
+    t = time.time()
+    r = rt.invoke_endpoint(
+        EndpointName=args.endpoint_name, ContentType="application/json", Body=json.dumps(body)
+    )
+    out = json.loads(r["Body"].read())
+    print(out["choices"][0]["message"]["content"])
+    print(f"({time.time() - t:.1f}s)")
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("command", choices=["deploy", "status", "stop", "start", "smoke", "destroy"])
+    p.add_argument("--profile", default="saans")
+    p.add_argument("--region", default="ap-southeast-2")
+    p.add_argument("--endpoint-name", default=ENDPOINT)
+    p.add_argument("--instance-type", default=INSTANCE)
+    p.add_argument("--hf-model-id", default=HF_MODEL_ID)
+    p.add_argument("--role-arn", help=f"default: RoleArn output of the {ROLE_STACK} stack")
+    args = p.parse_args(argv)
+    session, sm, rt = clients(args.profile, args.region)
+    globals()[f"cmd_{args.command}"](args, session, sm, rt)
+
+
+if __name__ == "__main__":
+    main()

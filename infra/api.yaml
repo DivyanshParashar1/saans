@@ -1,0 +1,331 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: >-
+  Saans Check serving stack: HTTP API + Cognito JWT authorizer, API Lambda, de-identification pipeline
+  Lambda, PIN sign-in triggers, S3 buckets, HMAC secret. Tables live in saans-{Stage}-data (infra/template.yaml).
+  Deploy in ap-southeast-2. The MedGemma endpoint is deployed separately (infra/medgemma).
+
+Parameters:
+  Stage:
+    Type: String
+    Default: dev
+    AllowedPattern: "[a-z0-9-]+"
+  VisitsStreamArn:
+    Type: String
+    Description: Output VisitsStreamArn of the saans-{Stage}-data stack
+  VisitEventsStreamArn:
+    Type: String
+    Description: Output VisitEventsStreamArn of the saans-{Stage}-data stack
+  MedgemmaEndpointName:
+    Type: String
+    Default: saans-medgemma
+  GuardrailId:
+    Type: String
+    Default: ""
+  GuardrailVersion:
+    Type: String
+    Default: ""
+
+Globals:
+  Function:
+    Runtime: python3.12
+    Architectures: [arm64]
+    CodeUri: ../backend/
+    Environment:
+      Variables:
+        SAANS_STAGE: !Ref Stage
+
+Resources:
+  # ---------------------------------------------------------------- API
+  Api:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      CorsConfiguration:
+        AllowOrigins: ["*"]
+        AllowMethods: [GET, POST, PATCH, PUT, DELETE, OPTIONS]
+        AllowHeaders: [authorization, content-type]
+        MaxAge: 600
+      Auth:
+        DefaultAuthorizer: CognitoJwt
+        Authorizers:
+          CognitoJwt:
+            IdentitySource: $request.header.Authorization
+            JwtConfiguration:
+              issuer: !Sub "https://cognito-idp.${AWS::Region}.amazonaws.com/${UserPool}"
+              audience:
+                - !Ref UserPoolClient
+
+  ApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: saans.api.app.handler
+      MemorySize: 1024
+      Timeout: 60
+      Environment:
+        Variables:
+          SAANS_STAGE: !Ref Stage
+          MEDGEMMA_ENDPOINT: !Ref MedgemmaEndpointName
+          GUARDRAIL_ID: !Ref GuardrailId
+          GUARDRAIL_VERSION: !Ref GuardrailVersion
+          OUTPUT_BUCKET: !Ref OutputsBucket
+          POLLY_VOICE: Kajal
+      Events:
+        Any:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref Api
+            Path: /{proxy+}
+            Method: ANY
+      Policies:
+        - Statement:
+            - Sid: Tables
+              Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:PutItem
+                - dynamodb:UpdateItem
+                - dynamodb:DeleteItem
+                - dynamodb:Query
+                - dynamodb:BatchGetItem
+                - dynamodb:BatchWriteItem
+                - dynamodb:TransactWriteItems
+              Resource:
+                - !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/saans-${Stage}-*"
+                - !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/saans-${Stage}-*/index/*"
+            - Sid: Model
+              Effect: Allow
+              Action: sagemaker:InvokeEndpoint
+              Resource: !Sub "arn:${AWS::Partition}:sagemaker:${AWS::Region}:${AWS::AccountId}:endpoint/${MedgemmaEndpointName}"
+            - Sid: Voice
+              Effect: Allow
+              Action: polly:SynthesizeSpeech
+              Resource: "*"
+            - Sid: Guardrail
+              Effect: Allow
+              Action: bedrock:ApplyGuardrail
+              Resource: !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:guardrail/*"
+            - Sid: Outputs
+              Effect: Allow
+              Action: [s3:PutObject, s3:GetObject]
+              Resource: !Sub "${OutputsBucket.Arn}/*"
+
+  # ---------------------------------------------------------------- Pipeline
+  PipelineFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: saans.pipeline.deidentify.handler
+      MemorySize: 512
+      Timeout: 60
+      Environment:
+        Variables:
+          SAANS_STAGE: !Ref Stage
+          DATA_BUCKET: !Ref DataLakeBucket
+          HMAC_SECRET_ARN: !Ref HmacSecret
+      Events:
+        Visits:
+          Type: DynamoDB
+          Properties:
+            Stream: !Ref VisitsStreamArn
+            StartingPosition: LATEST
+            BatchSize: 10
+            BisectBatchOnFunctionError: true
+            MaximumRetryAttempts: 3
+        VisitEvents:
+          Type: DynamoDB
+          Properties:
+            Stream: !Ref VisitEventsStreamArn
+            StartingPosition: LATEST
+            BatchSize: 10
+            BisectBatchOnFunctionError: true
+            MaximumRetryAttempts: 3
+      Policies:
+        - Statement:
+            - Sid: ReadTables
+              Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:Query, dynamodb:BatchGetItem]
+              Resource:
+                - !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/saans-${Stage}-*"
+                - !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/saans-${Stage}-*/index/*"
+            - Sid: Streams
+              Effect: Allow
+              Action:
+                - dynamodb:DescribeStream
+                - dynamodb:GetRecords
+                - dynamodb:GetShardIterator
+              Resource: !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/saans-${Stage}-*/stream/*"
+            - Sid: Lake
+              Effect: Allow
+              Action: [s3:PutObject, s3:GetObject]
+              Resource: !Sub "${DataLakeBucket.Arn}/*"
+            - Sid: LakeKey
+              Effect: Allow
+              Action: [kms:GenerateDataKey, kms:Decrypt]
+              Resource: !GetAtt DataLakeKey.Arn
+            - Sid: Hmac
+              Effect: Allow
+              Action: secretsmanager:GetSecretValue
+              Resource: !Ref HmacSecret
+
+  # ---------------------------------------------------------------- Storage
+  OutputsBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub "saans-${Stage}-outputs-${AWS::AccountId}"
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: {SSEAlgorithm: AES256}
+      LifecycleConfiguration:
+        Rules:
+          - Id: expire-30d
+            Status: Enabled
+            ExpirationInDays: 30
+      CorsConfiguration:
+        CorsRules:
+          - AllowedOrigins: ["*"]
+            AllowedMethods: [GET]
+            AllowedHeaders: ["*"]
+
+  DataLakeKey:
+    Type: AWS::KMS::Key
+    Properties:
+      Description: !Sub "saans-${Stage} data lake"
+      EnableKeyRotation: true
+      KeyPolicy:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: AccountAdmin
+            Effect: Allow
+            Principal: {AWS: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:root"}
+            Action: "kms:*"
+            Resource: "*"
+
+  DataLakeKeyAlias:
+    Type: AWS::KMS::Alias
+    Properties:
+      AliasName: !Sub "alias/saans-${Stage}-datalake"
+      TargetKeyId: !Ref DataLakeKey
+
+  DataLakeBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !Sub "saans-${Stage}-datalake-${AWS::AccountId}"
+      VersioningConfiguration: {Status: Enabled}
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - BucketKeyEnabled: true
+            ServerSideEncryptionByDefault:
+              SSEAlgorithm: aws:kms
+              KMSMasterKeyID: !GetAtt DataLakeKey.Arn
+
+  HmacSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Name: !Sub "saans/${Stage}/hmac"
+      Description: De-identification HMAC key
+      GenerateSecretString:
+        PasswordLength: 64
+        ExcludePunctuation: true
+
+  # ---------------------------------------------------------------- Sign-in
+  UserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolName: !Sub "saans-${Stage}-workers"
+      UsernameAttributes: [phone_number]
+      AdminCreateUserConfig:
+        AllowAdminCreateUserOnly: true
+      MfaConfiguration: "OFF"
+      AccountRecoverySetting:
+        RecoveryMechanisms:
+          - {Name: admin_only, Priority: 1}
+      Schema:
+        - Name: pin_hash
+          AttributeDataType: String
+          Mutable: true
+          StringAttributeConstraints: {MinLength: "0", MaxLength: "256"}
+      LambdaConfig:
+        DefineAuthChallenge: !GetAtt DefineAuthChallengeFunction.Arn
+        CreateAuthChallenge: !GetAtt CreateAuthChallengeFunction.Arn
+        VerifyAuthChallengeResponse: !GetAtt VerifyAuthChallengeFunction.Arn
+
+  UserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      UserPoolId: !Ref UserPool
+      ClientName: !Sub "saans-${Stage}-app"
+      GenerateSecret: false
+      ExplicitAuthFlows: [ALLOW_CUSTOM_AUTH, ALLOW_REFRESH_TOKEN_AUTH]
+      PreventUserExistenceErrors: ENABLED
+      ReadAttributes: [phone_number, phone_number_verified]
+      WriteAttributes: [phone_number]
+      AccessTokenValidity: 60
+      IdTokenValidity: 60
+      RefreshTokenValidity: 30
+      TokenValidityUnits: {AccessToken: minutes, IdToken: minutes, RefreshToken: days}
+
+  DefineAuthChallengeFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: saans.auth.triggers.define_auth_challenge
+      MemorySize: 256
+      Timeout: 10
+  CreateAuthChallengeFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: saans.auth.triggers.create_auth_challenge
+      MemorySize: 256
+      Timeout: 10
+  VerifyAuthChallengeFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: saans.auth.triggers.verify_auth_challenge
+      MemorySize: 512 # PBKDF2 is CPU-bound; more memory = more CPU
+      Timeout: 10
+
+  DefineAuthPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref DefineAuthChallengeFunction
+      Principal: cognito-idp.amazonaws.com
+      SourceArn: !GetAtt UserPool.Arn
+  CreateAuthPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref CreateAuthChallengeFunction
+      Principal: cognito-idp.amazonaws.com
+      SourceArn: !GetAtt UserPool.Arn
+  VerifyAuthPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref VerifyAuthChallengeFunction
+      Principal: cognito-idp.amazonaws.com
+      SourceArn: !GetAtt UserPool.Arn
+
+Outputs:
+  ApiUrl:
+    Value: !Sub "https://${Api}.execute-api.${AWS::Region}.amazonaws.com"
+  UserPoolId:
+    Value: !Ref UserPool
+  UserPoolClientId:
+    Value: !Ref UserPoolClient
+  OutputsBucketName:
+    Value: !Ref OutputsBucket
+  DataLakeBucketName:
+    Value: !Ref DataLakeBucket
+  HmacSecretArn:
+    Value: !Ref HmacSecret

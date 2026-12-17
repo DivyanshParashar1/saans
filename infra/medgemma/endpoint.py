@@ -62,17 +62,32 @@ def role_arn(session, args) -> str:
     return next(o["OutputValue"] for o in outs if o["OutputKey"] == "RoleArn")
 
 
+def hf_token(session) -> str:
+    """The secret may be a plain token or console key/value JSON such as {"hf-token": "hf_..."}."""
+    raw = session.client("secretsmanager").get_secret_value(SecretId=HF_SECRET)["SecretString"].strip()
+    if raw.startswith("{"):
+        values = [v for v in json.loads(raw).values() if isinstance(v, str) and v.strip().startswith("hf_")]
+        if len(values) != 1:
+            sys.exit(f"secret {HF_SECRET} is JSON but has no single hf_ token value")
+        return values[0].strip()
+    return raw
+
+
 def cmd_deploy(args, session, sm, rt):
     if exists(sm.describe_endpoint, EndpointName=args.endpoint_name):
         sys.exit(f"endpoint {args.endpoint_name} already exists; run `stop` first (or `destroy`)")
-    token = session.client("secretsmanager").get_secret_value(SecretId=HF_SECRET)["SecretString"].strip()
+    token = hf_token(session)
     env = {
         "SM_VLLM_MODEL": args.hf_model_id,
         "HF_MODEL_ID": args.hf_model_id,
         "HF_TOKEN": token,
         "SM_VLLM_DTYPE": "bfloat16",
         "SM_VLLM_MAX_MODEL_LEN": "8192",
-        "SM_VLLM_GPU_MEMORY_UTILIZATION": "0.90",
+        # Values below follow JumpStart's own ml.g6.xlarge settings for Gemma 4 E4B.
+        "SM_VLLM_GPU_MEMORY_UTILIZATION": "0.85",
+        "SM_VLLM_ENABLE_CHUNKED_PREFILL": "true",
+        "SM_VLLM_MAX_NUM_SEQS": "16",
+        "SM_VLLM_TENSOR_PARALLEL_SIZE": "1",
     }
     for kind, name, fn in (("config", CONFIG, sm.delete_endpoint_config), ("model", MODEL, sm.delete_model)):
         try:

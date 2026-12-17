@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import time
 from typing import Any
 
@@ -195,6 +196,20 @@ def _model_slip(
     return slip, None
 
 
+def _care_key(line: Any) -> str:
+    return re.sub(r"[\s।.,!?\-]+", "", str(line))
+
+
+def vetted_care(lines: list[Any], cls: str, age_months: int) -> list[str] | None:
+    """The model's care lines as the exact vetted Hindi strings, or None if any line is not on the list.
+
+    Care advice is never free text: every line must be one of the vetted lines for this class and age.
+    """
+    allowed = {_care_key(v): v for v in tpl.care_lines(cls, age_months, limit=99)}
+    out = [allowed.get(_care_key(x)) for x in lines]
+    return None if any(v is None for v in out) else out  # type: ignore[return-value]
+
+
 def _template_slip(
     child: Child,
     rules: RulesResult,
@@ -254,6 +269,11 @@ def run_assessment(
             fallback = True
         else:
             slip["mo_note"] = _with_flags(slip["mo_note"], escalations)
+            care = vetted_care(slip["care_hi"], cls, visit.age_months)
+            if care is None:
+                warnings.append("care lines replaced with vetted text")
+                care = tpl.care_lines(cls, visit.age_months)
+            slip["care_hi"] = care
     template = _template_slip(child, rules, findings, history, escalations)
     if slip is None:
         slip = template

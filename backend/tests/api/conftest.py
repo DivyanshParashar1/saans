@@ -82,6 +82,12 @@ def api(store, monkeypatch):
             )
         )
         done = a.agents["done"]
+        # Like the real agent: it owns visit.intake.
+        if not done and "temp_c" not in visit.intake.asked_facts:
+            visit.intake.asked_facts.append("temp_c")
+        visit.intake.missing_facts = visit.findings.missing(visit.age_months)
+        visit.intake.turns += 1
+        visit.intake.done = done
         return IntakeResult(events, None if done else "बुखार कब से है?", None if done else "temp_c", done)
 
     def run_assessment(visit, child, model, **deps):

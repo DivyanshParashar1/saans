@@ -78,13 +78,38 @@ Resources:
           GUARDRAIL_VERSION: !Ref GuardrailVersion
           OUTPUT_BUCKET: !Ref OutputsBucket
           POLLY_VOICE: Kajal
+      # One route per method (not ANY) so API Gateway answers CORS preflight OPTIONS itself, without the authorizer
       Events:
-        Any:
+        Get:
           Type: HttpApi
           Properties:
             ApiId: !Ref Api
             Path: /{proxy+}
-            Method: ANY
+            Method: GET
+        Post:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref Api
+            Path: /{proxy+}
+            Method: POST
+        Patch:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref Api
+            Path: /{proxy+}
+            Method: PATCH
+        Put:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref Api
+            Path: /{proxy+}
+            Method: PUT
+        Delete:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref Api
+            Path: /{proxy+}
+            Method: DELETE
       Policies:
         - Statement:
             - Sid: Tables

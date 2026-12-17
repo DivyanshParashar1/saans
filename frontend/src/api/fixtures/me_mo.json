@@ -1,0 +1,32 @@
+{
+ "worker": {
+  "schemaVersion": 1,
+  "createdAt": "2026-12-17T18:46:24.282811Z",
+  "updatedAt": "2026-12-17T18:46:24.282816Z",
+  "workerId": "dev-mo-mehta",
+  "phone": "+919822222222",
+  "name": "Dr. Mehta",
+  "title": "DR",
+  "role": "MO",
+  "facilityId": "01MA2N7C8P8NHMBPD1F6F6S1V6",
+  "languagePref": "hi",
+  "active": true
+ },
+ "facility": {
+  "schemaVersion": 1,
+  "createdAt": "2026-12-17T18:46:24.278278Z",
+  "updatedAt": "2026-12-17T18:46:24.278300Z",
+  "facilityId": "01MA2N7C8P8NHMBPD1F6F6S1V6",
+  "type": "PHC",
+  "name": "Sadar PHC",
+  "nameHi": "सदर पीएचसी",
+  "place": {
+   "village": "Rampur",
+   "block": "Sadar",
+   "district": "Sitapur",
+   "state": "Uttar Pradesh"
+  },
+  "hasIcu": false,
+  "phone": "+919800000001"
+ }
+}

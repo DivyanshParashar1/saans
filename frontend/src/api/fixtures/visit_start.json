@@ -1,0 +1,45 @@
+{
+ "schemaVersion": 1,
+ "createdAt": "2026-12-17T18:46:48.964942Z",
+ "updatedAt": "2026-12-17T18:46:48.965093Z",
+ "visitId": "01MA2N84C4Y85GQX9ATFMBMCW2",
+ "childId": "01MA2N7C8X2MWCFBK8K521NR31",
+ "caregiverId": "01MA2N7C8V6VH75E5J709BDD1V",
+ "workerId": "dev-anm-sunita",
+ "facilityId": "01MA2N7C8RQ3QTH2W4TH6F5CPF",
+ "startedAt": "2026-12-17T18:46:48.964964Z",
+ "visitDate": "2026-12-18",
+ "status": "INTAKE",
+ "ageMonths": 8,
+ "consentId": "01MA2N7C8YGQ8MAWB69RWBRRCQ",
+ "trainingUse": true,
+ "intake": {
+  "missingFacts": [
+   "weight_kg",
+   "temp_c",
+   "spo2",
+   "breath_rate",
+   "cough_days",
+   "chest_indrawing",
+   "danger_signs.cannot_drink_or_feed",
+   "danger_signs.vomits_everything",
+   "danger_signs.convulsions",
+   "danger_signs.lethargic_or_unconscious",
+   "danger_signs.stridor_when_calm",
+   "danger_signs.severe_malnutrition",
+   "red_flags.gasping_or_irregular_breathing",
+   "red_flags.cold_hands_and_feet",
+   "red_flags.altered_sensorium",
+   "red_flags.cyanosis"
+  ],
+  "askedFacts": [],
+  "turns": 0,
+  "done": false
+ },
+ "findings": {
+  "dangerSigns": {},
+  "redFlags": {},
+  "infantSigns": {}
+ },
+ "version": 1
+}

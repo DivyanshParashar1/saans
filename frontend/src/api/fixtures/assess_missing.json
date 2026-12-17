@@ -1,0 +1,22 @@
+{
+ "error": {
+  "code": "BAD_REQUEST",
+  "message": "missing findings: weight_kg, temp_c, spo2, breath_rate, chest_indrawing, danger_signs.cannot_drink_or_feed, danger_signs.vomits_everything, danger_signs.lethargic_or_unconscious, danger_signs.stridor_when_calm, danger_signs.severe_malnutrition, red_flags.gasping_or_irregular_breathing, red_flags.cold_hands_and_feet, red_flags.altered_sensorium, red_flags.cyanosis",
+  "missing": [
+   "weight_kg",
+   "temp_c",
+   "spo2",
+   "breath_rate",
+   "chest_indrawing",
+   "danger_signs.cannot_drink_or_feed",
+   "danger_signs.vomits_everything",
+   "danger_signs.lethargic_or_unconscious",
+   "danger_signs.stridor_when_calm",
+   "danger_signs.severe_malnutrition",
+   "red_flags.gasping_or_irregular_breathing",
+   "red_flags.cold_hands_and_feet",
+   "red_flags.altered_sensorium",
+   "red_flags.cyanosis"
+  ]
+ }
+}

@@ -1,0 +1,255 @@
+// Types for the backend's JSON (camelCase). Source of truth: backend/saans/models and docs/API.md.
+// Real responses from the local server are in ./fixtures for tests.
+
+export type Iso = string;
+
+export type VisitStatus = "INTAKE" | "EXAM" | "REVIEW" | "ASSESSED" | "CLOSED" | "ABANDONED";
+export type RiskClass = "REFER_URGENT" | "REFER_NOW" | "TREAT" | "HOME_CARE" | "REFER_EVAL" | "OUT_OF_SCOPE";
+export type FindingSource =
+  | "COUNTED"
+  | "DEVICE"
+  | "MANUAL"
+  | "WORKER_OBSERVED"
+  | "CAREGIVER_ANSWER"
+  | "AGENT_SUGGESTED_CONFIRMED";
+export type SuggestionStatus = "SUGGESTED" | "CONFIRMED" | "DISMISSED";
+export type MoDiagnosis =
+  | "PNEUMONIA"
+  | "SEVERE_PNEUMONIA"
+  | "BRONCHIOLITIS"
+  | "ASTHMA_WHEEZE"
+  | "TB_SUSPECTED"
+  | "URTI_COLD"
+  | "OTHER";
+export type MoDisposition = "ADMITTED" | "TREATED_SENT_HOME" | "REFERRED_HIGHER" | "LEFT_AGAINST_ADVICE" | "OTHER";
+export type FollowUpOutcome = "BETTER" | "SAME" | "WORSE" | "ADMITTED" | "DIED" | "LOST_TO_FOLLOW_UP";
+export type Role = "ANM" | "ASHA" | "CHO" | "MO" | "ADMIN" | string;
+
+export const REFERRAL_CLASSES: RiskClass[] = ["REFER_URGENT", "REFER_NOW", "REFER_EVAL"];
+
+export interface Place {
+  village?: string;
+  block?: string;
+  district?: string;
+  state?: string;
+}
+
+export interface Worker {
+  workerId: string;
+  phone: string;
+  name: string;
+  nameHi?: string;
+  title?: string;
+  role: Role;
+  facilityId: string;
+  languagePref?: "hi" | "en";
+  active?: boolean;
+}
+
+export interface Facility {
+  facilityId: string;
+  type: string;
+  name: string;
+  nameHi?: string;
+  place?: Place;
+  referralFacilityId?: string;
+}
+
+export interface Me {
+  worker: Worker;
+  facility?: Facility;
+}
+
+export interface Caregiver {
+  caregiverId: string;
+  phone: string;
+  name: string;
+  nameHi?: string;
+  relation: string;
+  place?: Place;
+  languagePref?: string;
+  activeConsentId?: string;
+}
+
+export interface HistoryVisit {
+  visitId: string;
+  visitDate: string;
+  riskClass?: RiskClass;
+  moDiagnosis?: MoDiagnosis;
+  outcome?: FollowUpOutcome;
+}
+
+export interface Child {
+  childId: string;
+  caregiverId: string;
+  name: string;
+  nameHi?: string;
+  sex: "M" | "F" | "O" | string;
+  dateOfBirth: string;
+  dobEstimated?: boolean;
+  homeFacilityId?: string;
+  conditions: { code: string; source: string }[];
+  historySummary?: {
+    visitCount: number;
+    lastVisitDate?: string;
+    lastRiskClass?: RiskClass;
+    admissions: number;
+    episodes12M: Record<string, number>;
+    recent: HistoryVisit[];
+  };
+}
+
+export interface FamilyMatch {
+  caregiver: Caregiver;
+  children: Child[];
+}
+
+/** One recorded value with where it came from. */
+export interface Measured<T = number | boolean> {
+  value: T;
+  source: FindingSource;
+  by?: string;
+  at?: Iso;
+}
+
+export interface Findings {
+  breathRate?: Measured<number>;
+  spo2?: Measured<number>;
+  tempC?: Measured<number>;
+  weightKg?: Measured<number>;
+  coughDays?: Measured<number>;
+  chestIndrawing?: Measured<boolean>;
+  /** keys are protocol codes in snake_case, e.g. cannot_drink_or_feed */
+  dangerSigns: Record<string, Measured<boolean>>;
+  redFlags: Record<string, Measured<boolean>>;
+  infantSigns: Record<string, Measured<boolean>>;
+}
+
+export interface FiredRule {
+  order: number;
+  id: string;
+  reasonEn: string;
+  reasonHi: string;
+  source?: string;
+}
+
+export interface Rules {
+  riskClass: RiskClass;
+  firedRules: FiredRule[];
+  discussWithMo: boolean;
+  rulesVersion: string;
+}
+
+export interface Assessment {
+  protocolCondition?: string;
+  nurseExplanation: string;
+  moNote: string;
+  familyHi: string[];
+  careHi: string[];
+  escalations: { code: string; reasonEn: string }[];
+  modelId?: string;
+  promptVersion?: string;
+  fallbackUsed: boolean;
+  latencyMs?: number;
+}
+
+export interface Outputs {
+  audioKey?: string;
+  familyPageKey?: string;
+  qrExpiresAt?: Iso;
+  /** presigned links, when the backend provides them */
+  audioUrl?: string;
+  familyPageUrl?: string;
+}
+
+export interface Referral {
+  toFacilityId: string;
+  toWorkerId?: string;
+  referredAt: Iso;
+  status: "SENT" | "RECEIVED" | "ARRIVED" | string;
+  receivedAt?: Iso;
+}
+
+export interface MoReview {
+  moWorkerId: string;
+  reviewedAt: Iso;
+  diagnosis: MoDiagnosis;
+  disposition: MoDisposition;
+  note?: string;
+}
+
+export interface FollowUp {
+  dueDate: string;
+  doneAt?: Iso;
+  outcome?: FollowUpOutcome;
+}
+
+export interface Visit {
+  visitId: string;
+  childId: string;
+  caregiverId: string;
+  workerId: string;
+  facilityId: string;
+  startedAt: Iso;
+  visitDate: string;
+  status: VisitStatus;
+  ageMonths: number;
+  consentId?: string;
+  trainingUse?: boolean;
+  complaint?: { transcript: string; language?: string; audioKey?: string };
+  intake: { missingFacts: string[]; askedFacts: string[]; turns: number; done: boolean };
+  findings: Findings;
+  rules?: Rules;
+  assessment?: Assessment;
+  outputs?: Outputs | null;
+  referral?: Referral;
+  moReview?: MoReview;
+  followUp?: FollowUp | null;
+  version: number;
+}
+
+export interface Suggestion {
+  visitId: string;
+  eventId: string;
+  at: Iso;
+  type: "SUGGESTION";
+  /** protocol label, e.g. "cough_days", "danger_signs.convulsions" */
+  label: string;
+  value: number | boolean;
+  quote: string;
+  status: SuggestionStatus;
+}
+
+export interface Turn {
+  visitId: string;
+  eventId: string;
+  at: Iso;
+  type: "TURN";
+  speaker: "AGENT" | "CAREGIVER" | "WORKER";
+  textHi: string;
+  targetFact?: string;
+  audioKey?: string;
+}
+
+export type VisitEvent = Suggestion | Turn | ({ type: string; eventId: string; at: Iso } & Record<string, unknown>);
+
+export interface IntakeResponse {
+  visit: Visit;
+  questionHi: string | null;
+  questionAudioUrl: string | null;
+  targetFact: string | null;
+  suggestions: Suggestion[];
+  done: boolean;
+}
+
+export interface AudioIntakeResponse extends Partial<IntakeResponse> {
+  /** null when speech-to-text failed, "" when nothing was heard */
+  transcript: string | null;
+  heard: boolean;
+  error?: "speech_unavailable";
+  sttProvider?: string;
+}
+
+export interface ApiErrorBody {
+  error: { code: string; message: string; missing?: string[] };
+}

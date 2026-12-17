@@ -1,0 +1,132 @@
+// Typed client for the Saans Check API (docs/API.md).
+// Local dev: the backend's dev server takes the signed-in worker as an X-Dev-Worker header.
+// Deployed: a Cognito ID token goes in Authorization (setAuthToken).
+
+import type {
+  AudioIntakeResponse,
+  Caregiver,
+  Child,
+  FamilyMatch,
+  FindingSource,
+  FollowUpOutcome,
+  IntakeResponse,
+  Me,
+  MoDiagnosis,
+  MoDisposition,
+  Place,
+  Visit,
+  VisitEvent,
+  VisitStatus,
+} from "./types";
+
+export const API_URL: string = (import.meta.env.VITE_API_URL as string | undefined) ?? "http://localhost:8000";
+
+let devWorker: string | null = localStorage.getItem("saans.devWorker");
+let authToken: string | null = null;
+
+export function setDevWorker(id: string | null): void {
+  devWorker = id;
+  if (id) localStorage.setItem("saans.devWorker", id);
+  else localStorage.removeItem("saans.devWorker");
+}
+export function getDevWorker(): string | null {
+  return devWorker;
+}
+export function setAuthToken(token: string | null): void {
+  authToken = token;
+}
+
+export class ApiError extends Error {
+  constructor(
+    public status: number,
+    public code: string,
+    message: string,
+    /** for assess: the protocol facts still unanswered, e.g. "danger_signs.convulsions" */
+    public missing: string[] = [],
+  ) {
+    super(message);
+  }
+}
+
+async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const headers: Record<string, string> = {};
+  if (body !== undefined) headers["content-type"] = "application/json";
+  if (authToken) headers.authorization = `Bearer ${authToken}`;
+  else if (devWorker) headers["x-dev-worker"] = devWorker;
+  let res: Response;
+  try {
+    res = await fetch(API_URL + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+  } catch {
+    throw new ApiError(0, "NETWORK", "Cannot reach the server. Check the internet connection.");
+  }
+  const text = await res.text();
+  const data = text ? JSON.parse(text) : null;
+  if (!res.ok) {
+    const e = data?.error ?? {};
+    throw new ApiError(res.status, e.code ?? "ERROR", e.message ?? res.statusText, e.missing ?? []);
+  }
+  return data as T;
+}
+
+const q = (params: Record<string, string | number | undefined>) => {
+  const s = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== "") s.set(k, String(v));
+  const out = s.toString();
+  return out ? `?${out}` : "";
+};
+
+export const api = {
+  me: () => request<Me>("GET", "/me"),
+
+  findChildren: (phone: string) => request<FamilyMatch[]>("GET", `/children${q({ phone })}`),
+  createCaregiver: (c: { phone: string; name: string; nameHi?: string; relation?: string; place: Place }) =>
+    request<Caregiver>("POST", "/caregivers", c),
+  createChild: (c: {
+    caregiverId: string;
+    name: string;
+    nameHi?: string;
+    sex: "M" | "F" | "OTHER";
+    dateOfBirth: string;
+    dobEstimated?: boolean;
+  }) => request<Child>("POST", "/children", c),
+  getChild: (childId: string) => request<Child>("GET", `/children/${childId}`),
+  childVisits: (childId: string, limit = 5) => request<Visit[]>("GET", `/children/${childId}/visits${q({ limit })}`),
+  createConsent: (c: {
+    caregiverId: string;
+    childIds: string[];
+    scopes: { careRecord: boolean; trainingUse?: boolean; audioRecording?: boolean; followUpContact?: boolean };
+    version: string;
+    method: "VOICE_PICTURE" | "THUMBPRINT" | "SIGNATURE";
+    language?: "hi" | "en";
+  }) => request<{ consentId: string }>("POST", "/consents", c),
+
+  startVisit: (childId: string, consentId?: string) => request<Visit>("POST", "/visits", { childId, consentId }),
+  getVisit: (visitId: string) => request<Visit>("GET", `/visits/${visitId}`),
+  events: (visitId: string, type?: "TURN" | "SUGGESTION" | "EDIT" | "AGENT_RUN") =>
+    request<VisitEvent[]>("GET", `/visits/${visitId}/events${q({ type })}`),
+
+  /** Omit text to start the conversation (greeting + first question). */
+  intake: (visitId: string, text?: string) =>
+    request<IntakeResponse>("POST", `/visits/${visitId}/intake`, text === undefined ? {} : { text }),
+  /** 16 kHz mono 16-bit WAV, base64 (see audio/recorder.ts). */
+  intakeAudio: (visitId: string, audioBase64: string) =>
+    request<AudioIntakeResponse>("POST", `/visits/${visitId}/intake/audio`, { audioBase64 }),
+  decideSuggestion: (visitId: string, eventId: string, decision: "CONFIRMED" | "DISMISSED") =>
+    request<Visit>("POST", `/visits/${visitId}/suggestions/${eventId}`, { decision }),
+  /** field: camelCase or protocol label, e.g. "breathRate", "danger_signs.convulsions". */
+  setFinding: (visitId: string, field: string, value: number | boolean, source: FindingSource) =>
+    request<Visit>("PATCH", `/visits/${visitId}/findings`, { field, value, source }),
+  /** Throws ApiError with .missing listing unanswered facts until every one is answered. */
+  assess: (visitId: string) => request<Visit>("POST", `/visits/${visitId}/assess`),
+  setStatus: (visitId: string, status: VisitStatus) =>
+    request<Visit>("POST", `/visits/${visitId}/status`, { status }),
+
+  board: (params: { facilityId?: string; date?: string } = {}) => request<Visit[]>("GET", `/board${q(params)}`),
+  received: (visitId: string) => request<Visit>("POST", `/visits/${visitId}/received`),
+  moReview: (visitId: string, r: { diagnosis: MoDiagnosis; disposition: MoDisposition; note?: string }) =>
+    request<Visit>("POST", `/visits/${visitId}/mo-review`, r),
+  followUps: (params: { facilityId?: string; date?: string } = {}) =>
+    request<Visit[]>("GET", `/follow-ups${q(params)}`),
+  recordFollowUp: (visitId: string, outcome: FollowUpOutcome) =>
+    request<Visit>("POST", `/visits/${visitId}/follow-up`, { outcome }),
+};

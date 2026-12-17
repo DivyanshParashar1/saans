@@ -19,10 +19,11 @@ the rules engine and the training prompts, so serving uses the same prompts as t
 | POST | `/visits` | `{childId, consentId?}` | visit (status INTAKE) |
 | GET | `/visits/{visitId}` | | visit |
 | GET | `/visits/{visitId}/events` | `?type=` | events |
-| POST | `/visits/{visitId}/intake` | `{text?}` (omit to start) | `{visit, questionHi, targetFact, suggestions[], done}` |
+| POST | `/visits/{visitId}/intake` | `{text?}` (omit to start) | `{visit, questionHi, questionAudioUrl, targetFact, suggestions[], done}`; `questionAudioUrl` is a 1-hour link to Saans Didi's Polly audio, or null |
+| POST | `/visits/{visitId}/intake/audio` | `{audioBase64}`: 16 kHz mono 16-bit WAV, 0.3–30 s | the intake response plus `transcript`, `heard: true`, `sttProvider`; or `{transcript: "", heard: false}` (nothing heard) or `{transcript: null, heard: false, error: "speech_unavailable"}` (ask again; the visit is unchanged) |
 | POST | `/visits/{visitId}/suggestions/{eventId}` | `{decision: CONFIRMED\|DISMISSED}` | visit (confirmed value copied into findings, source `AGENT_SUGGESTED_CONFIRMED`) |
 | PATCH | `/visits/{visitId}/findings` | `{field, value, source}` e.g. `breathRate`, `dangerSigns.convulsions` | visit |
-| POST | `/visits/{visitId}/assess` | | visit with rules, assessment, outputs, referral, followUp |
+| POST | `/visits/{visitId}/assess` | | visit with rules, assessment, outputs, referral, followUp. **400** with `error.missing` (protocol labels such as `danger_signs.convulsions`) until every measurement and sign is answered |
 | POST | `/visits/{visitId}/status` | `{status}` | visit |
 | GET | `/board` | `?facilityId=&date=` | referred visits for the MO |
 | POST | `/visits/{visitId}/received` | | visit |

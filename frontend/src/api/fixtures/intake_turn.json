@@ -1,0 +1,84 @@
+{
+ "visit": {
+  "schemaVersion": 1,
+  "createdAt": "2026-12-17T18:46:48.964942Z",
+  "updatedAt": "2026-12-17T18:46:49.015949Z",
+  "visitId": "01MA2N84C4Y85GQX9ATFMBMCW2",
+  "childId": "01MA2N7C8X2MWCFBK8K521NR31",
+  "caregiverId": "01MA2N7C8V6VH75E5J709BDD1V",
+  "workerId": "dev-anm-sunita",
+  "facilityId": "01MA2N7C8RQ3QTH2W4TH6F5CPF",
+  "startedAt": "2026-12-17T18:46:48.964964Z",
+  "visitDate": "2026-12-18",
+  "status": "INTAKE",
+  "ageMonths": 8,
+  "consentId": "01MA2N7C8YGQ8MAWB69RWBRRCQ",
+  "trainingUse": true,
+  "complaint": {
+   "transcript": "char din se khansi hai aur kal raat jhatke aaye the",
+   "language": "hi"
+  },
+  "intake": {
+   "missingFacts": [
+    "breath_rate",
+    "chest_indrawing",
+    "cough_days",
+    "danger_signs.cannot_drink_or_feed",
+    "danger_signs.convulsions",
+    "danger_signs.lethargic_or_unconscious",
+    "danger_signs.severe_malnutrition",
+    "danger_signs.stridor_when_calm",
+    "danger_signs.vomits_everything",
+    "red_flags.altered_sensorium",
+    "red_flags.cold_hands_and_feet",
+    "red_flags.cyanosis",
+    "red_flags.gasping_or_irregular_breathing",
+    "spo2",
+    "temp_c",
+    "weight_kg"
+   ],
+   "askedFacts": [
+    "danger_signs.cannot_drink_or_feed",
+    "danger_signs.vomits_everything"
+   ],
+   "turns": 1,
+   "done": false
+  },
+  "findings": {
+   "dangerSigns": {},
+   "redFlags": {},
+   "infantSigns": {}
+  },
+  "version": 3
+ },
+ "questionHi": "कविता जी, क्या दिया जो भी खिलाते-पिलाते हैं, सब उल्टी कर देती है?",
+ "questionAudioUrl": null,
+ "targetFact": "danger_signs.vomits_everything",
+ "suggestions": [
+  {
+   "visitId": "01MA2N84C4Y85GQX9ATFMBMCW2",
+   "eventId": "01MA2N84DQBSMT0AMWWZF1GEQ1",
+   "at": "2026-12-17T18:46:49.015868Z",
+   "schemaVersion": 1,
+   "type": "SUGGESTION",
+   "label": "cough_days",
+   "value": 4,
+   "quote": "char din se khansi hai",
+   "turnRef": "01MA2N84DPB01R3G6GHE638AQD",
+   "status": "SUGGESTED"
+  },
+  {
+   "visitId": "01MA2N84C4Y85GQX9ATFMBMCW2",
+   "eventId": "01MA2N84DQBSMT0AMWWZF1GEQ2",
+   "at": "2026-12-17T18:46:49.015879Z",
+   "schemaVersion": 1,
+   "type": "SUGGESTION",
+   "label": "danger_signs.convulsions",
+   "value": true,
+   "quote": "kal raat jhatke aaye the",
+   "turnRef": "01MA2N84DPB01R3G6GHE638AQD",
+   "status": "SUGGESTED"
+  }
+ ],
+ "done": false
+}

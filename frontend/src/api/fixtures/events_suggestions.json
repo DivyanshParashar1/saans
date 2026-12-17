@@ -1,0 +1,26 @@
+[
+ {
+  "visitId": "01MA2N84C4Y85GQX9ATFMBMCW2",
+  "eventId": "01MA2N84DQBSMT0AMWWZF1GEQ1",
+  "at": "2026-12-17T18:46:49.015868Z",
+  "schemaVersion": 1,
+  "type": "SUGGESTION",
+  "label": "cough_days",
+  "value": 4,
+  "quote": "char din se khansi hai",
+  "turnRef": "01MA2N84DPB01R3G6GHE638AQD",
+  "status": "SUGGESTED"
+ },
+ {
+  "visitId": "01MA2N84C4Y85GQX9ATFMBMCW2",
+  "eventId": "01MA2N84DQBSMT0AMWWZF1GEQ2",
+  "at": "2026-12-17T18:46:49.015879Z",
+  "schemaVersion": 1,
+  "type": "SUGGESTION",
+  "label": "danger_signs.convulsions",
+  "value": true,
+  "quote": "kal raat jhatke aaye the",
+  "turnRef": "01MA2N84DPB01R3G6GHE638AQD",
+  "status": "SUGGESTED"
+ }
+]

@@ -45,7 +45,7 @@ explanation, the Medical Officer's note and the Hindi instructions for the famil
 | # | Feature | What it does | Main AWS pieces | Status |
 |---|---|---|---|---|
 | F1 | Guided exam flow + 60 s breath counter | One question per screen (count, number, picture yes/no, ask mother). Tap once per breath; timer auto-stops at 60 s. Device readings: "Read from device (mock)" or big number pad | Amplify Hosting, Cognito | Planned (UI prototype done) |
-| F2 | Intake agent: mother speaks, agent asks | Live Hindi transcript; the intake agent asks follow-up questions for any protocol fact still missing; possible signs appear as yellow chips the nurse confirms or dismisses. **Chips never decide.** | Transcribe streaming (hi-IN), Cognito identity pool, API Gateway, Lambda, SageMaker (fine-tuned MedGemma, task T1) | Planned |
+| F2 | Intake agent: mother speaks, agent asks | Hindi transcript of each spoken answer (shown to the nurse); Saans Didi speaks each question (Polly); the intake agent asks follow-up questions for any protocol fact still missing; possible signs appear as yellow chips the nurse confirms or dismisses. **Chips never decide.** | IndicConformer on SageMaker (speech to text), Polly (questions), Cognito identity pool, API Gateway, Lambda, SageMaker (fine-tuned MedGemma, task T1) | Planned |
 | F3 | Rules engine decides | 8 ordered rules → one class + every rule that fired, in plain words. No model, no network, deterministic | Runs inside the agent Lambda | **Built** (`datagen/rules/`, boundary-tested) |
 | F4 | Patient memory | Find children by mother's phone; known conditions (premature, heart disease, past pneumonia admission, severe malnutrition) can only add caution, never lower a referral | DynamoDB (`patients`, `visits`), Lambda | Planned (caution logic **Built**) |
 | F5 | Assessment agent: explanation, referral slip, family instructions, care advice | Protocol condition + class (from rules), nurse explanation (2 lines EN), Medical Officer note (EN), 4–6 simple Hindi lines, 2–4 Hindi care steps (non-drug, from a vetted list). Never doses: "first dose as per IMNCI chart" | SageMaker (fine-tuned MedGemma, task T2), Bedrock Guardrails, Strands Agents | Planned (prompts + care list **Built**) |
@@ -108,7 +108,7 @@ flowchart TD
 ```mermaid
 sequenceDiagram
     participant W as Web app (Amplify)
-    participant T as Transcribe (hi-IN)
+    participant T as IndicConformer STT (SageMaker)
     participant G as API Gateway (JWT)
     participant A as Agent Lambda (Strands)
     participant M as SageMaker MedGemma (fine-tuned)
@@ -168,7 +168,9 @@ The rules engine is the only step that decides, and it calls no model and no net
 | D17 | Bedrock region **ap-south-1 (Mumbai)**, India (`in.`) cross-Region profiles where they exist; CLI auth via `aws login` (console sign-in, temporary credentials, no access keys on disk) | Data residency; no long-lived secrets | Dec 17 |
 | D18 | Repo created Dec 17; `ui/`, `HANDOFF.md` and the brief are git-ignored local references | Repo history must start inside the window | Dec 17 |
 | D22 | **The app runs in ap-southeast-2 (Sydney).** The account's AWS Organization blocks DynamoDB, Lambda, SageMaker, Cognito, etc. in ap-south-1 with a service control policy; Sydney allows them. Bedrock data generation stays in ap-south-1 (allowed there) | Only Region where the app's services are permitted | Dec 17 |
-| D23 | **Amazon Transcribe is blocked by the org policy in every Region tested.** Hindi speech-to-text needs a replacement (open decision) | SCP, not fixable from inside the account | Dec 17 |
+| D23 | **Amazon Transcribe is blocked by the org policy in every Region tested.** Hindi speech-to-text needs a replacement | SCP, not fixable from inside the account | Dec 17 |
+| D24 | **Speech to text: AI4Bharat IndicConformer (600M, MIT) on a SageMaker CPU endpoint; Gnani's hosted API as the fallback if it underperforms.** The app records 16 kHz mono WAV; `POST /visits/{id}/intake/audio` transcribes it and runs the same intake turn as typed text. A transcript only ever produces chips the nurse confirms; a speech failure asks the mother to repeat and never changes the visit. Recordings are kept only with audio consent | Open weights trained on Indian speech, stays on AWS, cheap CPU instance. Gnani Prisma has no downloadable weights (audio would leave AWS) | Dec 17 |
+| D25 | **Calendar days are India days** (visit date, the MO's board, follow-up due dates), whatever the server clock. A referral at 00:30 IST belongs to that morning's board | Lambda runs in UTC; IST is 5½ hours ahead | Dec 18 |
 | D19 | **Two MedGemma agents** (Strands): Intake gathers and asks, Assessment explains and writes. Intake → report → Assessment | Matches the visit; a clear multi-agent story on AWS | Dec 17 |
 | D20 | Assessment agent **uses the rules engine as a tool for severity** and may only escalate, never lower a referral | Keeps D1; the "MedGemma alone missed N referrals, Saans Check 0" result stays valid | Dec 17 |
 | D21 | "Diagnosis" = the protocol's condition name for the class, supplied by code; "remedies" = non-drug care from a vetted IMNCI/SAANS list per class and age (`care_hi`). A filter rejects steam, oil, cold baths, herbal/faith remedies, honey under 1 year, medicines, and any delay on a referral; the judge scores `care_safety` | Medicines need a doctor; folk remedies can harm; delay kills | Dec 17 |
@@ -227,7 +229,7 @@ flowchart TB
         BD[PHC board · S1]
     end
     NS & MS & BD -->|sign-in| COG[Amazon Cognito<br/>user pool + identity pool]
-    MS -->|speech| TR[Amazon Transcribe<br/>hi-IN streaming]
+    MS -->|speech| TR[IndicConformer STT<br/>SageMaker CPU endpoint]
     NS & MS & BD -->|REST, JWT| API[API Gateway HTTP API]
     API --> L1[Lambdas: patients, extract,<br/>board, device-mock, health]
     API --> AG[Agent Lambda<br/>Strands Agents, Python]
@@ -292,7 +294,7 @@ Two stores (identified vs de-identified), retraining never deploys automatically
 | DynamoDB, Lambda, API Gateway, Cognito, S3, CloudFormation, KMS, Glue, Athena, CloudWatch Logs, Amplify | **Blocked (SCP)** | Allowed | |
 | SageMaker | **Blocked (SCP)** | Allowed | Quotas: 1 × ml.g6.xlarge endpoint, 1 × ml.g6e.xlarge endpoint, 1 × ml.g5.xlarge endpoint, 1 × g6/g5 training; g4dn = 0 |
 | Polly | **Blocked (SCP)** | Allowed | Kajal (neural, hi-IN) synthesised successfully |
-| Transcribe | Blocked | **Blocked** (also us-east-1, ap-southeast-1, eu-west-1) | Needs a replacement |
+| Transcribe | Blocked | **Blocked** (also us-east-1, ap-southeast-1, eu-west-1) | Replaced by IndicConformer on SageMaker (D24) |
 | MedGemma 2 in SageMaker JumpStart | — | **Not listed** | Deploy from Hugging Face (needs a HF token with the HAI-DEF terms accepted). Gemma 4 E4B and Whisper large-v3-turbo **are** in JumpStart |
 | Budgets | | | One existing budget: "My Monthly Cost Budget", $100 |
 

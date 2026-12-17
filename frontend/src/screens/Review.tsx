@@ -1,5 +1,5 @@
 // 9 Review: every fact with its value and source, unanswered ones highlighted, then "Check" (ui/Review.dc.html).
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api, ApiError } from "../api/client";
 import type { FindingSource } from "../api/types";
@@ -60,6 +60,13 @@ export default function Review() {
   const { visitId, visit, setVisit, child, error } = useVisit();
   const [err, setErr] = useState<unknown>(null);
   const [missing, setMissing] = useState<string[] | null>(null);
+  const missingRef = useRef<HTMLElement>(null);
+  // The Check button is at the bottom: bring the refused list into view so the worker sees it.
+  useEffect(() => {
+    if (!missing) return;
+    missingRef.current?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+    missingRef.current?.focus?.({ preventScroll: true });
+  }, [missing]);
   const [busy, setBusy] = useState(false);
 
   if (!visit) {
@@ -118,7 +125,7 @@ export default function Review() {
       </div>
       <ErrorBox error={err} />
       {missing && (
-        <section className="card" role="region" aria-label={t.missingTitle} style={{ display: "flex", flexDirection: "column", gap: 14, border: "3px solid #D99A2B", background: "#FFFBF0" }}>
+        <section ref={missingRef} tabIndex={-1} className="card" role="region" aria-label={t.missingTitle} style={{ display: "flex", flexDirection: "column", gap: 14, border: "3px solid #D99A2B", background: "#FFFBF0" }}>
           <h2 style={{ fontSize: 28 }}>{t.missingTitle}</h2>
           <p style={{ margin: 0 }} className="muted">
             {stillMissing.length ? t.missingSub : t.allAnswered}

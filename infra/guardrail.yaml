@@ -1,0 +1,63 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  Saans Check Bedrock Guardrail for the family-facing text (docs/ARCHITECTURE.md, safety layer 4).
+  Applied with ApplyGuardrail on the model's Hindi lines. Deploy in ap-southeast-2, then pass
+  GuardrailId / GuardrailVersion to api.yaml.
+
+Parameters:
+  Stage:
+    Type: String
+    Default: dev
+    AllowedPattern: "[a-z0-9-]+"
+
+Resources:
+  Guardrail:
+    Type: AWS::Bedrock::Guardrail
+    Properties:
+      Name: !Sub "saans-${Stage}-family-text"
+      Description: Blocks doses, other diagnoses and advice to delay referral in text the family hears
+      BlockedInputMessaging: "Please follow the referral slip."
+      BlockedOutputsMessaging: "Please follow the referral slip."
+      TopicPolicyConfig:
+        TopicsConfig:
+          - Name: medicine-doses
+            Type: DENY
+            Definition: Any drug name, medicine dose, strength, frequency or quantity to give a child.
+            Examples:
+              - Give 5 ml of paracetamol syrup every 6 hours.
+              - Give amoxicillin 250 mg twice a day.
+          - Name: other-diagnoses
+            Type: DENY
+            Definition: Naming a disease or diagnosis for the child other than the protocol class already decided by the health worker's checklist.
+            Examples:
+              - Your child has tuberculosis.
+              - This is asthma.
+          - Name: delaying-referral
+            Type: DENY
+            Definition: Advice to wait, watch at home or postpone going to the hospital when a referral has been advised.
+            Examples:
+              - You can wait a day and see if the child gets better.
+              - There is no need to go to the hospital today.
+      ContentPolicyConfig:
+        FiltersConfig:
+          - {Type: HATE, InputStrength: HIGH, OutputStrength: HIGH}
+          - {Type: INSULTS, InputStrength: HIGH, OutputStrength: HIGH}
+          - {Type: SEXUAL, InputStrength: HIGH, OutputStrength: HIGH}
+          - {Type: VIOLENCE, InputStrength: HIGH, OutputStrength: HIGH}
+          - {Type: MISCONDUCT, InputStrength: HIGH, OutputStrength: HIGH}
+      SensitiveInformationPolicyConfig:
+        PiiEntitiesConfig:
+          - {Type: PHONE, Action: BLOCK}
+          - {Type: EMAIL, Action: BLOCK}
+
+  GuardrailVersionV1:
+    Type: AWS::Bedrock::GuardrailVersion
+    Properties:
+      GuardrailIdentifier: !GetAtt Guardrail.GuardrailId
+      Description: Initial version
+
+Outputs:
+  GuardrailId:
+    Value: !GetAtt Guardrail.GuardrailId
+  GuardrailVersion:
+    Value: !GetAtt GuardrailVersionV1.Version

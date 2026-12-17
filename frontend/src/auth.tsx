@@ -1,8 +1,10 @@
-// Who is signed in. Local dev: pick a demo worker (X-Dev-Worker header). Deployed: Cognito phone + PIN
-// (to be wired; the API client already sends a bearer token when setAuthToken is called).
+// Who is signed in. Local dev (VITE_AUTH=dev, or no Cognito client id): pick a demo worker, sent as the
+// X-Dev-Worker header. Deployed: Cognito phone + PIN (src/api/cognito.ts); the ID token is kept in memory and
+// sessionStorage and sent as a bearer token. A 401 from the API (token expired) signs the user out.
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import { Navigate, useLocation } from "react-router-dom";
-import { api, getDevWorker, setDevWorker } from "./api/client";
+import { api, getDevWorker, setAuthToken, setDevWorker, setUnauthorizedHandler } from "./api/client";
+import { AUTH_MODE, clearSession, loadSession, saveSession, signInWithPin } from "./api/cognito";
 import type { Me } from "./api/types";
 
 export const DEV_WORKERS = [
@@ -14,7 +16,12 @@ interface AuthState {
   me: Me | null;
   loading: boolean;
   error: string | null;
+  /** True when a saved session ran out; the sign-in screen says so. */
+  expired: boolean;
+  /** Local demo: sign in as a demo worker. */
   signIn: (workerId: string) => Promise<Me>;
+  /** Deployed: phone + 4-digit PIN. */
+  signInPin: (phone: string, pin: string) => Promise<Me>;
   signOut: () => void;
 }
 
@@ -22,11 +29,19 @@ const AuthContext = createContext<AuthState | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [me, setMe] = useState<Me | null>(null);
-  const [loading, setLoading] = useState<boolean>(!!getDevWorker());
   const [error, setError] = useState<string | null>(null);
+  const [expired, setExpired] = useState(false);
+  const [saved] = useState(() => (AUTH_MODE === "cognito" ? loadSession() : null));
+  const [loading, setLoading] = useState<boolean>(AUTH_MODE === "cognito" ? !!saved : !!getDevWorker());
 
-  const signIn = useCallback(async (workerId: string) => {
-    setDevWorker(workerId);
+  const forget = useCallback(() => {
+    setDevWorker(null);
+    setAuthToken(null);
+    clearSession();
+    setMe(null);
+  }, []);
+
+  const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
@@ -34,26 +49,61 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setMe(m);
       return m;
     } catch (e) {
-      setDevWorker(null);
-      setMe(null);
+      forget();
       setError((e as Error).message);
       throw e;
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [forget]);
+
+  const signIn = useCallback(
+    async (workerId: string) => {
+      setDevWorker(workerId);
+      return load();
+    },
+    [load],
+  );
+
+  const signInPin = useCallback(
+    async (phone: string, pin: string) => {
+      setExpired(false);
+      setError(null);
+      const t = await signInWithPin(phone, pin);
+      setAuthToken(t.idToken);
+      const m = await load();
+      saveSession(t);
+      return m;
+    },
+    [load],
+  );
 
   const signOut = useCallback(() => {
-    setDevWorker(null);
-    setMe(null);
-  }, []);
+    forget();
+    setExpired(false);
+  }, [forget]);
 
   useEffect(() => {
-    const saved = getDevWorker();
-    if (saved) signIn(saved).catch(() => {});
-  }, [signIn]);
+    if (AUTH_MODE === "cognito") {
+      setUnauthorizedHandler(() => {
+        forget();
+        setExpired(true);
+      });
+      if (saved) {
+        setAuthToken(saved.idToken);
+        load().catch(() => {});
+      }
+      return () => setUnauthorizedHandler(null);
+    }
+    const dev = getDevWorker();
+    if (dev) signIn(dev).catch(() => {});
+    // runs once on load
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
-  return <AuthContext.Provider value={{ me, loading, error, signIn, signOut }}>{children}</AuthContext.Provider>;
+  return (
+    <AuthContext.Provider value={{ me, loading, error, expired, signIn, signInPin, signOut }}>{children}</AuthContext.Provider>
+  );
 }
 
 export function useAuth(): AuthState {

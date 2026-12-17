@@ -36,6 +36,11 @@ export function getDevWorker(): string | null {
 export function setAuthToken(token: string | null): void {
   authToken = token;
 }
+let onUnauthorized: (() => void) | null = null;
+/** Called when the API answers 401 to a signed-in request (token expired): send the user to sign-in. */
+export function setUnauthorizedHandler(fn: (() => void) | null): void {
+  onUnauthorized = fn;
+}
 
 export class ApiError extends Error {
   constructor(
@@ -60,13 +65,19 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   } catch {
     throw new ApiError(0, "NETWORK", "Cannot reach the server. Check the internet connection.");
   }
+  if (res.status === 401 && authToken) onUnauthorized?.();
   const text = await res.text();
-  const data = text ? JSON.parse(text) : null;
+  let data: { error?: { code?: string; message?: string; missing?: string[] } } | null = null;
+  try {
+    data = text ? JSON.parse(text) : null;
+  } catch {
+    data = null;
+  }
   if (!res.ok) {
     const e = data?.error ?? {};
-    throw new ApiError(res.status, e.code ?? "ERROR", e.message ?? res.statusText, e.missing ?? []);
+    throw new ApiError(res.status, e.code ?? "ERROR", e.message ?? (res.statusText || `HTTP ${res.status}`), e.missing ?? []);
   }
-  return data as T;
+  return data as unknown as T;
 }
 
 const q = (params: Record<string, string | number | undefined>) => {

@@ -46,7 +46,7 @@ describe("SignIn", () => {
     expect(await screen.findByText("BOARD PAGE")).toBeInTheDocument();
   });
 
-  it("keeps phone + PIN sign-in disabled", () => {
+  it("keeps phone + PIN sign-in disabled in local demo mode", () => {
     renderIt();
     expect(screen.getByText("फ़ोन + पिन से साइन-इन तैनात ऐप पर")).toBeInTheDocument();
   });

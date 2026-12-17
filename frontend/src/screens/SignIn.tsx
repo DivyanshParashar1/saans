@@ -1,6 +1,7 @@
 // 1 Sign-in (ui/Main.dc.html). Local dev: pick a demo worker. Deployed phone + PIN is shown but disabled.
 import { useEffect, useState } from "react";
 import { Navigate, useNavigate } from "react-router-dom";
+import { SignInError, AUTH_MODE } from "../api/cognito";
 import { DEV_WORKERS, useAuth } from "../auth";
 import { Didi } from "../components/Didi";
 import { ErrorBox, Layout } from "../components/Layout";
@@ -29,6 +30,11 @@ const S = {
     devSub: "लोकल डेमो के लिए नीचे से साइन इन करें।",
     deployedNote: "फ़ोन + पिन से साइन-इन तैनात ऐप पर",
     signingIn: "साइन इन हो रहा है...",
+    wrongPin: "नंबर या पिन ग़लत है। फिर से कोशिश कीजिए।",
+    locked: "नंबर या पिन ग़लत है, या बहुत बार गलत डाला गया। थोड़ी देर बाद फिर कोशिश कीजिए।",
+    network: "सर्वर तक नहीं पहुँच पा रहे। इंटरनेट देखिए।",
+    failed: "साइन इन नहीं हो पाया। फिर कोशिश कीजिए।",
+    expired: "आपका सत्र पूरा हो गया। कृपया फिर से साइन इन कीजिए।",
   },
   en: {
     title: "Sign in",
@@ -50,13 +56,19 @@ const S = {
     devSub: "Sign in below for the local demo.",
     deployedNote: "Phone + PIN sign-in on the deployed app",
     signingIn: "Signing in...",
+    wrongPin: "Wrong number or PIN. Please try again.",
+    locked: "Wrong number or PIN, or too many wrong tries. Wait a little and try again.",
+    network: "Cannot reach the server. Check the internet connection.",
+    failed: "Could not sign in. Please try again.",
+    expired: "Your session ended. Please sign in again.",
   },
 };
 
 export default function SignIn() {
   const t = useT(S);
   const { lang } = useLang();
-  const { me, signIn, error } = useAuth();
+  const { me, signIn, signInPin, error, expired } = useAuth();
+  const deployed = AUTH_MODE === "cognito";
   const navigate = useNavigate();
   const [stage, setStage] = useState<0 | 1>(0);
   const [phone, setPhone] = useState("");
@@ -81,6 +93,23 @@ export default function SignIn() {
     }
   };
 
+  const submitPin = async () => {
+    setBusy("pin");
+    setErr(null);
+    try {
+      const m = await signInPin(phone, pin);
+      navigate(m.worker.role === "MO" ? "/board" : "/find", { replace: true });
+    } catch (e) {
+      setPin("");
+      if (e instanceof SignInError) {
+        const why = { WRONG_PIN: t.wrongPin, LOCKED: t.locked, NETWORK: t.network, ERROR: t.failed }[e.reason];
+        setErr(new Error(why));
+      } else setErr(e);
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const setValue = (f: (s: string) => string) => (stage === 0 ? setPhone(f) : setPin(f));
   const phoneShow = phone ? phone.slice(0, 5) + (phone.length > 5 ? " " + phone.slice(5) : "") : t.ph;
 
@@ -91,6 +120,8 @@ export default function SignIn() {
         <p style={{ margin: "6px 0 0", color: "#5C4B38" }}>{t.sub}</p>
       </div>
 
+      {deployed && expired && <div className="err" role="alert">{t.expired}</div>}
+      {!deployed && (
       <section className="card" aria-label={t.devTitle} style={{ display: "flex", flexDirection: "column", gap: 14 }}>
         <div>
           <h2 style={{ fontSize: 30 }}>{t.devTitle}</h2>
@@ -106,6 +137,7 @@ export default function SignIn() {
         </div>
         <ErrorBox error={err} />
       </section>
+      )}
 
       <div className="card" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(min(360px,100%),1fr))", gap: 28, alignItems: "start" }}>
         <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
@@ -113,7 +145,7 @@ export default function SignIn() {
             <span className={`tag ${stage === 0 ? "" : "tg"}`}>{t.s1}</span>
             <span className={`tag ${stage === 1 ? "" : "tg"}`}>{t.s2}</span>
           </div>
-          <span className="tag" style={{ alignSelf: "flex-start" }}>{t.deployedNote}</span>
+          {!deployed && <span className="tag" style={{ alignSelf: "flex-start" }}>{t.deployedNote}</span>}
           {stage === 0 ? (
             <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
               <div style={{ fontWeight: 700, fontSize: 22 }}>{t.phoneLbl}</div>
@@ -133,15 +165,16 @@ export default function SignIn() {
                   <span key={i} style={{ width: 64, height: 64, borderRadius: "50%", border: "4px solid #0F6B6B", background: i < pin.length ? "#0F6B6B" : "#fff" }} />
                 ))}
               </div>
-              <div style={{ fontSize: 18, color: "#5C4B38" }}>{t.hint}</div>
+              {!deployed && <div style={{ fontSize: 18, color: "#5C4B38" }}>{t.hint}</div>}
+              {deployed && <ErrorBox error={err} />}
               <div style={{ display: "flex", flexWrap: "wrap", gap: 14 }}>
                 <button type="button" className="btn sec" onClick={() => setStage(0)}>
                   <ArrowLeft size={24} />
                   <span>{t.editPhone}</span>
                 </button>
-                <button type="button" className="btn pri" disabled>
+                <button type="button" className="btn pri" disabled={!deployed || pin.length < 4 || busy !== null} onClick={submitPin}>
                   <CheckIcon />
-                  <span>{t.signIn}</span>
+                  <span>{busy === "pin" ? t.signingIn : t.signIn}</span>
                 </button>
               </div>
             </div>

@@ -312,6 +312,7 @@ _FACT_WORDS: dict[str, tuple[str, ...]] = {
     "infant_signs.abnormal_temperature": ("temperature", "hot", "fever", "बुखार", "गरम", "तापमान"),
 }
 _NUMBER_WORDS = {
+    0: ("zero", "शून्य"),
     1: ("one", "एक"), 2: ("two", "दो"), 3: ("three", "तीन"), 4: ("four", "चार"), 5: ("five", "पाँच", "पांच"),
     6: ("six", "छह"), 7: ("seven", "सात"), 8: ("eight", "आठ"), 9: ("nine", "नौ"), 10: ("ten", "दस"),
     14: ("fourteen", "two weeks", "चौदह", "दो हफ्ते", "दो हफ़्ते"),
@@ -320,6 +321,59 @@ _READBACK_MARK = re.compile(
     r"(is that|was that|that'?s|is it) (right|correct|true)|right\?|correct\?|सही (है|कहा|हैं|बात)|ना\?|न\?",
     re.I,
 )
+
+
+_COUGH_WORDS = ("cough", "खांसी", "खाँसी", "खासी")
+_NO_COUGH = re.compile(
+    r"\bno cough|not (?:been )?cough|without (?:a )?cough|खांसी नहीं|खाँसी नहीं|कोई खांसी", re.I
+)
+
+
+def _said_days(text: str) -> set[int]:
+    """The day counts a read-back mentions ("four days", "4 दिन", "दो हफ्ते"); 0 for "no cough"."""
+    found = {int(n) for n in re.findall(r"(?<!\d)(\d{1,2})(?!\d)", text)}
+    for n, words in _NUMBER_WORDS.items():
+        if any(re.search(rf"(?<![a-zऀ-ॿ]){re.escape(w)}(?![a-zऀ-ॿ])", text) for w in words):
+            found.add(n)
+    if _NO_COUGH.search(text):
+        found.add(0)
+    return found
+
+
+def readback_problems(reply: str | None, pending: dict, confirmed: dict) -> list[str]:
+    """What is wrong with a read-back question: reading back something not noted, a wrong number of days,
+    or a fact that is already confirmed. Empty when the reply is not a read-back or is fine."""
+    if not reply or "?" not in reply or not _READBACK_MARK.search(reply.lower()):
+        return []
+    question = (reply.rsplit("?", 1)[0].split(".")[-1].split("।")[-1] + "?").lower()
+    mentioned_pending = set(read_back_facts(reply, pending))
+    problems = []
+    if any(w in question for w in _COUGH_WORDS):
+        days = _said_days(question)
+        if "cough_days" in pending:
+            value = pending["cough_days"].value
+            if days and value not in days:
+                problems.append(f"she said {value} days of cough; read back exactly what she said")
+            mentioned_pending.add("cough_days")
+        elif "cough_days" in confirmed:
+            if not mentioned_pending:
+                problems.append(
+                    "how long the cough has lasted is already confirmed; do not read it back again"
+                )
+        else:
+            problems.append(
+                "you are reading back the cough without noting it: call note_finding for cough_days first "
+                "(0 if she says there is no cough), or ask her how many days if she has not said"
+            )
+    repeats = [
+        f for f, words in _FACT_WORDS.items()
+        if f in confirmed and f not in pending and any(w in question for w in words)
+    ]  # fmt: skip
+    if repeats and not mentioned_pending:
+        problems.append(
+            "that is already confirmed; do not read it back again, ask about the next unknown fact"
+        )
+    return problems
 
 
 def read_back_facts(reply: str | None, pending: dict[str, SuggestionEvent]) -> list[str]:
@@ -334,10 +388,8 @@ def read_back_facts(reply: str | None, pending: dict[str, SuggestionEvent]) -> l
     for fact, s in pending.items():
         if fact == "cough_days":
             n = s.value if isinstance(s.value, int) else -1
-            words = (str(n), *_NUMBER_WORDS.get(n, ()))
-            if any(re.search(rf"(?<!\d){re.escape(w)}(?!\d)", text) for w in words) and (
-                "cough" in text or "खांसी" in text or "खाँसी" in text or "day" in text or "दिन" in text
-            ):
+            about_cough = any(w in text for w in _COUGH_WORDS) or "day" in text or "दिन" in text
+            if about_cough and n in _said_days(text):
                 found.append(fact)
         elif any(w in text for w in _FACT_WORDS.get(fact, ())):
             found.append(fact)
@@ -365,8 +417,10 @@ say kindly that the health worker will decide, then carry on with your question.
 - Start with an open question about what is troubling the child. Then follow what she tells you, and cover \
 the facts still unknown below. Do not repeat a question she has already answered.
 - When she tells you something that matches an unknown fact, call note_finding IN THAT SAME RESPONSE, with \
-her own words as the quote, then read it back in your reply ("So the cough started four days ago, is that \
-right?") and wait. Never read a fact back without noting it first.
+her own words as the quote, then repeat what SHE said in your own words and ask if that is right, and wait. \
+Never read a fact back without noting it first, and never read back anything she did not say.
+- If she says there is no cough at all, note cough_days with the value 0.
+- Once a fact is confirmed, never read it back again. Move on to the next unknown fact.
 - Only on her NEXT message, if she clearly says yes or no to that read-back, call confirm_finding. Never \
 confirm in the same turn you noted it. If her answer is unclear, ask the read-back again.
 - Never treat silence or "I don't know" as a no. Leave that fact unknown.
@@ -830,15 +884,23 @@ def run_talk_turn(
     fell_back = False
     asked_medicine = bool(text and mentions_medicine(text))
     try:
+
+        def gated(reply: str) -> GateResult:
+            g = check_reply(reply, lang, asked_about_medicine=asked_medicine)
+            if g.text:
+                pend = {s.label: s for s in state.pending_now()}
+                g.problems.extend(readback_problems(g.text, pend, confirmed))
+            return g
+
         raw = converse(messages)
-        gate = check_reply(raw, lang, asked_about_medicine=asked_medicine)
+        gate = gated(raw)
         if gate.changes:
             gate_notes.append("cleaned: " + ", ".join(gate.changes))
         if not gate.ok:
             gate_notes.append("retry: " + "; ".join(gate.problems))
             messages.append(ChatMessage.assistant(raw or "(no reply)"))
             messages.append(ChatMessage.user(_retry_note(gate.problems, lang)))
-            gate = check_reply(converse(messages), lang, asked_about_medicine=asked_medicine)
+            gate = gated(converse(messages))
             if not gate.ok:
                 gate_notes.append("fallback: " + "; ".join(gate.problems))
         if gate.ok:

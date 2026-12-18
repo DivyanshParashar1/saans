@@ -347,6 +347,51 @@ def test_read_back_detection_matches_facts_by_their_words():
     assert read_back_facts("So she is breathing fast, is that right?", p) == []
 
 
+def test_no_cough_is_zero_days_and_yes_confirms_it(convo):
+    convo.say(None, FakeTurn("Hello. What is troubling Aarav?"))
+    convo.say(
+        "No cough at all, just taking very long breaths",
+        FakeTurn("", [call("note_finding", fact="cough_days", value=0, quote="No cough at all")]),
+        FakeTurn("So there is no cough at all, is that right?"),
+    )
+    convo.say("Yes", FakeTurn("Thank you. Is he drinking milk?"))
+    assert convo.applied == [("cough_days", 0)]
+
+
+def test_reading_back_an_unnoted_cough_is_retried_then_falls_back(convo):
+    """The loop from a live test: Didi kept reading back "four days", which the mother never said."""
+    convo.say(None, FakeTurn("Hello."))
+    res = convo.say(
+        "No cough at all",
+        FakeTurn("So the cough started four days ago, is that right?"),
+        FakeTurn("So the cough started four days ago, is that right?"),
+    )
+    assert "four days" not in res.reply.text_en
+    assert convo.applied == [] and suggestions(convo) == []
+
+
+def test_a_wrong_number_of_days_is_not_spoken(convo):
+    convo.say(None, FakeTurn("Hello."))
+    res = convo.say(
+        "No cough at all",
+        FakeTurn("", [call("note_finding", fact="cough_days", value=0, quote="No cough at all")]),
+        FakeTurn("So the cough started four days ago, is that right?"),
+        FakeTurn("So there is no cough at all, is that right?"),
+    )
+    assert res.reply.text_en == "So there is no cough at all, is that right?"
+
+
+def test_confirmed_facts_are_not_read_back_again(convo):
+    noted_convo(convo)
+    convo.say("yes", FakeTurn("Thank you. Is he drinking?"))
+    res = convo.say(
+        "he drinks fine",
+        FakeTurn("So he had fits last night, is that right?"),
+        FakeTurn("So he had fits last night, is that right?"),
+    )
+    assert "fits last night" not in res.reply.text_en
+
+
 # ---------------------------------------------------------------------------- 3. finish and limits
 
 

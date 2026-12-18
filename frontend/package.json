@@ -5,12 +5,16 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "predev": "npm run vad:assets",
+    "vad:assets": "node scripts/copy-vad-assets.mjs",
+    "prebuild": "npm run vad:assets",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "test": "vitest run",
     "typecheck": "tsc -b --noEmit"
   },
   "dependencies": {
+    "@ricky0123/vad-web": "^0.0.31",
     "qrcode-generator": "^2.0.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

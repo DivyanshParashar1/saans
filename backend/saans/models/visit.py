@@ -7,7 +7,7 @@ fields so the GSIs never drift from the data. They are absent (sparse) when ther
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta
-from typing import Any, Generic, TypeVar
+from typing import Any, Generic, Literal, TypeVar
 
 from pydantic import Field, computed_field
 
@@ -116,6 +116,8 @@ class IntakeState(Model):
     asked_facts: list[str] = Field(default_factory=list)
     turns: int = 0
     done: bool = False
+    language: Literal["en", "hi"] = "en"  # the talking agent's language for this visit
+    interrupted: dict[str, int] = Field(default_factory=dict)  # Didi turn event id -> characters heard
 
 
 class FiredRule(Model):

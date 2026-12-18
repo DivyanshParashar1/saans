@@ -34,6 +34,62 @@ def _own_visit(req) -> Any:
     return req.store.get_visit(req.params["visit_id"])
 
 
+class _Names:
+    """Per-request cache of name lookups; a missing record just gives no name."""
+
+    def __init__(self, store) -> None:
+        self._store = store
+        self._cache: dict[tuple[str, str], Any] = {}
+
+    def _get(self, kind: str, key: str | None, getter):
+        if not key:
+            return None
+        if (kind, key) not in self._cache:
+            try:
+                self._cache[(kind, key)] = getter(key)
+            except NotFound:
+                self._cache[(kind, key)] = None
+        return self._cache[(kind, key)]
+
+    def child(self, child_id):
+        return self._get("child", child_id, self._store.get_child)
+
+    def worker(self, worker_id):
+        return self._get("worker", worker_id, self._store.get_worker)
+
+    def facility(self, facility_id):
+        return self._get("facility", facility_id, self._store.get_facility)
+
+
+def _display(visit, names: _Names) -> dict:
+    """Read-only names for the screens (never stored): child, referring worker, facilities."""
+    child = names.child(visit.child_id)
+    worker = names.worker(visit.worker_id)
+    from_fac = names.facility(visit.facility_id)
+    to_fac = names.facility(visit.referral.to_facility_id) if visit.referral else None
+    out = {
+        "childName": child and child.name,
+        "childNameHi": child and child.name_hi,
+        "workerName": worker and worker.name,
+        "workerNameHi": worker and worker.name_hi,
+        "workerTitle": worker and worker.title.value,
+        "fromFacilityName": from_fac and from_fac.name,
+        "toFacilityName": to_fac and to_fac.name,
+    }
+    return {k: v for k, v in out.items() if v}
+
+
+def _present(visit, names: _Names) -> dict:
+    """The visit as JSON plus ``display`` and, when the output bucket is set, presigned links in ``outputs``."""
+    from saans.outputs.speech import output_urls
+
+    data = visit.model_dump(by_alias=True, mode="json", exclude_none=True)
+    data["display"] = _display(visit, names)
+    if visit.outputs is not None:
+        data["outputs"].update(output_urls(visit.outputs))
+    return data
+
+
 # --- people and places ---
 
 
@@ -73,6 +129,10 @@ def create_child(req):
     child.history_summary = Child.model_fields["history_summary"].default_factory()
     child.home_facility_id = child.home_facility_id or req.worker.facility_id
     return 201, req.store.put_child(child)
+
+
+def get_caregiver(req):
+    return req.store.get_caregiver(req.params["caregiver_id"])
 
 
 def get_child(req):
@@ -128,7 +188,7 @@ def start_visit(req):
 
 
 def get_visit(req):
-    return _own_visit(req)
+    return _present(_own_visit(req), _Names(req.store))
 
 
 def visit_events(req):
@@ -343,7 +403,7 @@ def assess(req):
             latency_ms=a.latency_ms if a.latency_ms is not None else int((time.monotonic() - started) * 1000),
         )
     )
-    return visit
+    return _present(visit, _Names(req.store))
 
 
 def set_status(req):
@@ -356,11 +416,12 @@ def set_status(req):
 
 def board(req):
     facility_id = req.query.get("facilityId") or req.worker.facility_id
-    return req.store.referral_board(facility_id, req.query_date())
+    names = _Names(req.store)
+    return [_present(v, names) for v in req.store.referral_board(facility_id, req.query_date())]
 
 
 def received(req):
-    return req.store.mark_received(req.params["visit_id"], req.worker.worker_id)
+    return _present(req.store.mark_received(req.params["visit_id"], req.worker.worker_id), _Names(req.store))
 
 
 def mo_review(req):
@@ -371,12 +432,13 @@ def mo_review(req):
         disposition=_enum(MoDisposition, body.get("disposition"), "disposition"),
         note=body.get("note"),
     )
-    return req.store.record_mo_review(req.params["visit_id"], review)
+    return _present(req.store.record_mo_review(req.params["visit_id"], review), _Names(req.store))
 
 
 def follow_ups(req):
     facility_id = req.query.get("facilityId") or req.worker.facility_id
-    return req.store.follow_ups_due(facility_id, req.query_date())
+    names = _Names(req.store)
+    return [_present(v, names) for v in req.store.follow_ups_due(facility_id, req.query_date())]
 
 
 def record_follow_up(req):
@@ -388,6 +450,7 @@ TABLE = [
     ("GET", "/me", me, False),
     ("GET", "/facilities/{facility_id}", get_facility, False),
     ("GET", "/children", find_children, False),
+    ("GET", "/caregivers/{caregiver_id}", get_caregiver, False),
     ("POST", "/caregivers", create_caregiver, False),
     ("POST", "/children", create_child, False),
     ("GET", "/children/{child_id}", get_child, False),

@@ -10,6 +10,7 @@ from datetime import timedelta
 from typing import Any
 
 import boto3
+from botocore.config import Config
 
 from saans.ids import utcnow
 from saans.models.visit import Outputs
@@ -104,6 +105,33 @@ class PollySpeech:
             family_page_key=page_key,
             qr_expires_at=utcnow() + timedelta(days=QR_VALID_DAYS),
         )
+
+
+def output_urls(outputs: Outputs, *, s3: Any = None, now=None) -> dict[str, str]:
+    """Presigned HTTPS links (``familyPageUrl``, ``audioUrl``) for a visit's stored outputs.
+
+    Valid for ``QR_VALID_DAYS`` (7, the SigV4 maximum) or until ``qrExpiresAt``, whichever is sooner. With
+    temporary role credentials (Lambda) S3 stops honouring the link when those credentials expire, so it can be
+    shorter in practice. Empty when no OUTPUT_BUCKET is set (local dev) or no keys were stored."""
+    bucket = os.environ.get("OUTPUT_BUCKET")
+    if not bucket or not (outputs.family_page_key or outputs.audio_key):
+        return {}
+    seconds = QR_VALID_DAYS * 86400
+    if outputs.qr_expires_at is not None:
+        left = int((outputs.qr_expires_at - (now or utcnow())).total_seconds())
+        if left <= 0:
+            return {}
+        seconds = min(seconds, left)
+    if s3 is None:
+        region = os.environ.get("AWS_REGION", "ap-southeast-2")
+        s3 = boto3.client("s3", region_name=region, config=Config(signature_version="s3v4"))
+    out = {}
+    for name, key in (("familyPageUrl", outputs.family_page_key), ("audioUrl", outputs.audio_key)):
+        if key:
+            out[name] = s3.generate_presigned_url(
+                "get_object", Params={"Bucket": bucket, "Key": key}, ExpiresIn=seconds
+            )
+    return out
 
 
 def from_env() -> PollySpeech | None:

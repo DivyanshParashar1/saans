@@ -8,6 +8,12 @@
     python endpoint.py start      # recreate the endpoint from the kept config
     python endpoint.py destroy    # delete endpoint, config and model
 
+A second endpoint (e.g. the fine-tuned model) gets its own model/config names, derived from --endpoint-name:
+
+    python endpoint.py deploy --endpoint-name saans-medgemma-ft --hf-model-id <org/merged-model>
+    python endpoint.py deploy --endpoint-name saans-medgemma-ft --model-s3-uri s3://bucket/path/model/
+    python endpoint.py smoke --endpoint-name saans-medgemma-ft     (same flag on status/stop/start/destroy)
+
 The endpoint speaks the OpenAI chat format: {"messages": [...], "max_tokens", "temperature"} in,
 choices[0].message.content out (vLLM container).
 """
@@ -33,6 +39,13 @@ INSTANCE = "ml.g6.xlarge"
 # SageMaker vLLM deep-learning container; the same image JumpStart uses for huggingface-vlm-gemma-4-e4b-it.
 IMAGE = "763104351884.dkr.ecr.{region}.amazonaws.com/vllm:0.19.1-gpu-py312-cu129-ubuntu22.04-sagemaker"
 STARTUP_TIMEOUT_S = 1800  # image pull + weights download + vLLM warm-up
+
+
+def names(endpoint_name: str) -> tuple[str, str]:
+    """(model, config) names. The default endpoint keeps its historical names; others derive from the endpoint."""
+    if endpoint_name == ENDPOINT:
+        return MODEL, CONFIG
+    return f"{endpoint_name}-model", f"{endpoint_name}-config"
 
 
 def clients(profile: str, region: str):
@@ -76,11 +89,15 @@ def hf_token(session) -> str:
 def cmd_deploy(args, session, sm, rt):
     if exists(sm.describe_endpoint, EndpointName=args.endpoint_name):
         sys.exit(f"endpoint {args.endpoint_name} already exists; run `stop` first (or `destroy`)")
-    token = hf_token(session)
-    env = {
-        "SM_VLLM_MODEL": args.hf_model_id,
-        "HF_MODEL_ID": args.hf_model_id,
-        "HF_TOKEN": token,
+    model_name, config_name = names(args.endpoint_name)
+    if args.model_s3_uri:
+        # Merged weights in S3 (uncompressed prefix): vLLM loads them from the local model dir.
+        model_ref = "/opt/ml/model"
+        env = {"SM_VLLM_MODEL": model_ref}
+    else:
+        model_ref = args.hf_model_id
+        env = {"SM_VLLM_MODEL": model_ref, "HF_MODEL_ID": model_ref, "HF_TOKEN": hf_token(session)}
+    env |= {
         "SM_VLLM_DTYPE": "bfloat16",
         "SM_VLLM_MAX_MODEL_LEN": "8192",
         # Values below follow JumpStart's own ml.g6.xlarge settings for Gemma 4 E4B.
@@ -89,23 +106,31 @@ def cmd_deploy(args, session, sm, rt):
         "SM_VLLM_MAX_NUM_SEQS": "16",
         "SM_VLLM_TENSOR_PARALLEL_SIZE": "1",
     }
-    for kind, name, fn in (("config", CONFIG, sm.delete_endpoint_config), ("model", MODEL, sm.delete_model)):
+    for kind, name, fn in (
+        ("config", config_name, sm.delete_endpoint_config),
+        ("model", model_name, sm.delete_model),
+    ):
         try:
             fn(**{"EndpointConfigName" if kind == "config" else "ModelName": name})
             print(f"replaced existing {kind} {name}")
         except ClientError:
             pass
-    sm.create_model(
-        ModelName=MODEL,
-        ExecutionRoleArn=role_arn(session, args),
-        PrimaryContainer={"Image": IMAGE.format(region=args.region), "Environment": env},
-    )
+    container = {"Image": IMAGE.format(region=args.region), "Environment": env}
+    if args.model_s3_uri:
+        container["ModelDataSource"] = {
+            "S3DataSource": {
+                "S3Uri": args.model_s3_uri,
+                "S3DataType": "S3Prefix",
+                "CompressionType": "None",
+            }
+        }
+    sm.create_model(ModelName=model_name, ExecutionRoleArn=role_arn(session, args), PrimaryContainer=container)
     sm.create_endpoint_config(
-        EndpointConfigName=CONFIG,
+        EndpointConfigName=config_name,
         ProductionVariants=[
             {
                 "VariantName": "AllTraffic",
-                "ModelName": MODEL,
+                "ModelName": model_name,
                 "InstanceType": args.instance_type,
                 "InitialInstanceCount": 1,
                 "ContainerStartupHealthCheckTimeoutInSeconds": STARTUP_TIMEOUT_S,
@@ -113,7 +138,7 @@ def cmd_deploy(args, session, sm, rt):
             }
         ],
     )
-    sm.create_endpoint(EndpointName=args.endpoint_name, EndpointConfigName=CONFIG)
+    sm.create_endpoint(EndpointName=args.endpoint_name, EndpointConfigName=config_name)
     print("endpoint creating (10-25 min); waiting. Ctrl-C is safe, check with `status`.")
     wait(sm, args.endpoint_name)
 
@@ -129,9 +154,10 @@ def cmd_status(args, session, sm, rt):
     try:
         d = sm.describe_endpoint(EndpointName=args.endpoint_name)
     except ClientError:
+        model_name, config_name = names(args.endpoint_name)
         print(
-            f"{args.endpoint_name}: not deployed (model: {exists(sm.describe_model, ModelName=MODEL)}, "
-            f"config: {exists(sm.describe_endpoint_config, EndpointConfigName=CONFIG)})"
+            f"{args.endpoint_name}: not deployed (model: {exists(sm.describe_model, ModelName=model_name)}, "
+            f"config: {exists(sm.describe_endpoint_config, EndpointConfigName=config_name)})"
         )
         return
     print(f"{args.endpoint_name}: {d['EndpointStatus']}")
@@ -145,18 +171,20 @@ def cmd_stop(args, session, sm, rt):
 
 
 def cmd_start(args, session, sm, rt):
-    if not exists(sm.describe_endpoint_config, EndpointConfigName=CONFIG):
+    config_name = names(args.endpoint_name)[1]
+    if not exists(sm.describe_endpoint_config, EndpointConfigName=config_name):
         sys.exit("no kept endpoint config; run `deploy`")
-    sm.create_endpoint(EndpointName=args.endpoint_name, EndpointConfigName=CONFIG)
+    sm.create_endpoint(EndpointName=args.endpoint_name, EndpointConfigName=config_name)
     print("endpoint creating; waiting.")
     wait(sm, args.endpoint_name)
 
 
 def cmd_destroy(args, session, sm, rt):
+    model_name, config_name = names(args.endpoint_name)
     for fn, kw in (
         (sm.delete_endpoint, {"EndpointName": args.endpoint_name}),
-        (sm.delete_endpoint_config, {"EndpointConfigName": CONFIG}),
-        (sm.delete_model, {"ModelName": MODEL}),
+        (sm.delete_endpoint_config, {"EndpointConfigName": config_name}),
+        (sm.delete_model, {"ModelName": model_name}),
     ):
         try:
             fn(**kw)
@@ -191,6 +219,7 @@ def main(argv=None):
     p.add_argument("--endpoint-name", default=ENDPOINT)
     p.add_argument("--instance-type", default=INSTANCE)
     p.add_argument("--hf-model-id", default=HF_MODEL_ID)
+    p.add_argument("--model-s3-uri", help="deploy merged weights from this S3 prefix instead of --hf-model-id")
     p.add_argument("--role-arn", help=f"default: RoleArn output of the {ROLE_STACK} stack")
     args = p.parse_args(argv)
     session, sm, rt = clients(args.profile, args.region)

@@ -12,3 +12,5 @@ Saans Check - hackathon docs.md
 # Deploy
 infra/.demo-credentials
 infra/.aws-sam/
+__pycache__/
+*.pyc

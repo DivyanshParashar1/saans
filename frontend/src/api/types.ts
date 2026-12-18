@@ -151,6 +151,20 @@ export interface Assessment {
   promptVersion?: string;
   fallbackUsed: boolean;
   latencyMs?: number;
+  /** MedGemma's advisory opinion; null when it was unavailable. The rules engine still decides. */
+  clinicalOpinion?: ClinicalOpinion | null;
+  /** the chat model that wrote the slip text */
+  writerModelId?: string;
+}
+
+export interface ClinicalOpinion {
+  probableCondition: string;
+  reasoning: string;
+  precautions: string[];
+  /** false when the opinion differs from (e.g. plays down) the protocol result */
+  consistentWithRules: boolean;
+  modelId: string;
+  latencyMs: number;
 }
 
 export interface Outputs {
@@ -230,6 +244,8 @@ export interface Suggestion {
   value: number | boolean;
   quote: string;
   status: SuggestionStatus;
+  /** who decided it, e.g. "caregiver:readback" when the mother confirmed Didi's read-back */
+  decidedBy?: string;
 }
 
 export interface Turn {
@@ -264,4 +280,39 @@ export interface AudioIntakeResponse extends Partial<IntakeResponse> {
 
 export interface ApiErrorBody {
   error: { code: string; message: string; missing?: string[] };
+}
+
+export type TalkLanguage = "en" | "hi";
+
+/** POST /visits/{id}/talk (docs/VOICE_MODE.md). No text and no audio opens the conversation. */
+export interface TalkRequest {
+  text?: string;
+  /** 16 kHz mono 16-bit WAV, max 30 s */
+  audioBase64?: string;
+  language?: TalkLanguage;
+  /** Didi's last turn was cut off after this many characters */
+  interrupted?: { eventId: string; playedChars: number };
+}
+
+export interface Understood {
+  fact: string;
+  value: number | boolean;
+  quote: string;
+  status: "PENDING" | "CONFIRMED" | "DENIED";
+  eventId: string;
+}
+
+export interface TalkResponse {
+  visit: Visit;
+  language: TalkLanguage;
+  transcript: string | null;
+  heard: boolean;
+  reply: { eventId: string; text: string } | null;
+  /** mp3; null when the voice is off or failed */
+  replyAudioBase64: string | null;
+  understood: Understood[];
+  missing: string[];
+  done: boolean;
+  timings?: { sttMs?: number; chatMs?: number; ttsMs?: number; totalMs?: number };
+  error: null | "speech_unavailable" | "chat_unavailable";
 }

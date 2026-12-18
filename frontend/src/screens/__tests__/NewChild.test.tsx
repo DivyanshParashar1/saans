@@ -21,7 +21,7 @@ function renderIt() {
       <AuthProvider>
         <Routes>
           <Route path="/children/new" element={<NewChild />} />
-          <Route path="/visits/:visitId/speak" element={<div>SPEAK PAGE</div>} />
+          <Route path="/visits/:visitId/talk" element={<div>TALK PAGE</div>} />
         </Routes>
       </AuthProvider>
     </MemoryRouter>,
@@ -57,7 +57,7 @@ describe("NewChild", () => {
     await fillDetails();
     await userEvent.click(screen.getByLabelText(/फ़ॉलो-अप के लिए फ़ोन/));
     await userEvent.click(screen.getByRole("button", { name: /सेव करें और आगे बढ़ें/ }));
-    expect(await screen.findByText("SPEAK PAGE")).toBeInTheDocument();
+    expect(await screen.findByText("TALK PAGE")).toBeInTheDocument();
     expect(api.createCaregiver).toHaveBeenCalledWith(expect.objectContaining({ phone: "9811111111", name: "Sita Devi", relation: "MOTHER" }));
     expect(api.createChild).toHaveBeenCalledWith(expect.objectContaining({ name: "Ravi", sex: "M", dobEstimated: true }));
     expect(api.createConsent).toHaveBeenCalledWith(

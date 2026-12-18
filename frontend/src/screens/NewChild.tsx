@@ -249,7 +249,7 @@ export default function NewChild() {
         language: "hi",
       });
       const visit = await api.startVisit(m.child.childId, consent.consentId);
-      navigate(PATHS.speak(visit.visitId));
+      navigate(PATHS.talk(visit.visitId));
     } catch (e) {
       setError(e);
     } finally {

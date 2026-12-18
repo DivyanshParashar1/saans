@@ -75,3 +75,43 @@ test("a visit without rules goes back to review", async () => {
   renderResult();
   expect(await screen.findByTestId("where")).toHaveTextContent("/visits/v1/review");
 });
+
+const opinion = {
+  probableCondition: "Severe pneumonia",
+  reasoning: "Fast breathing with a danger sign.",
+  precautions: ["Keep the child warm", "Keep feeding"],
+  consistentWithRules: true,
+  modelId: "medgemma-4b",
+  latencyMs: 900,
+};
+
+test("shows MedGemma's advisory opinion when there is one", async () => {
+  vi.mocked(api.getVisit).mockResolvedValue({ ...visit, assessment: { ...visit.assessment!, clinicalOpinion: opinion } });
+  renderResult();
+  const box = await screen.findByTestId("clinical-opinion");
+  expect(box).toHaveTextContent("MedGemma's view (advisory — the protocol decides)");
+  expect(box).toHaveTextContent("Severe pneumonia");
+  expect(box).toHaveTextContent("Fast breathing with a danger sign.");
+  expect(box).toHaveTextContent("Keep the child warm");
+  expect(box).not.toHaveTextContent("Differs from the protocol result");
+});
+
+test("flags an opinion that differs from the protocol result (Hindi labels too)", async () => {
+  vi.mocked(api.getVisit).mockResolvedValue({ ...visit, assessment: { ...visit.assessment!, clinicalOpinion: { ...opinion, consistentWithRules: false } } });
+  renderResult();
+  expect(await screen.findByText("Differs from the protocol result — protocol result stands")).toBeInTheDocument();
+});
+
+test("no opinion box without an opinion", async () => {
+  vi.mocked(api.getVisit).mockResolvedValue({ ...visit, assessment: { ...visit.assessment!, clinicalOpinion: null } });
+  renderResult();
+  await screen.findByRole("heading", { name: "Refer now" });
+  expect(screen.queryByTestId("clinical-opinion")).toBeNull();
+});
+
+test("opinion box is in Hindi when the app is Hindi", async () => {
+  localStorage.setItem("saans.lang", "hi");
+  vi.mocked(api.getVisit).mockResolvedValue({ ...visit, assessment: { ...visit.assessment!, clinicalOpinion: opinion } });
+  renderResult();
+  expect(await screen.findByText(/MedGemma की राय/)).toBeInTheDocument();
+});

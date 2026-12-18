@@ -100,7 +100,7 @@ export default function FindChild() {
     setError(null);
     try {
       const visit = await api.startVisit(child.childId, cg.activeConsentId);
-      navigate(PATHS.speak(visit.visitId));
+      navigate(PATHS.talk(visit.visitId));
     } catch (e) {
       setError(e);
       setStarting(null);

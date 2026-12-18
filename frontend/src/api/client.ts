@@ -15,6 +15,8 @@ import type {
   MoDiagnosis,
   MoDisposition,
   Place,
+  TalkRequest,
+  TalkResponse,
   Visit,
   VisitEvent,
   VisitStatus,
@@ -127,6 +129,8 @@ export const api = {
   /** 16 kHz mono 16-bit WAV, base64 (see audio/recorder.ts). */
   intakeAudio: (visitId: string, audioBase64: string) =>
     request<AudioIntakeResponse>("POST", `/visits/${visitId}/intake/audio`, { audioBase64 }),
+  /** One turn of the voice conversation with Didi (docs/VOICE_MODE.md). */
+  talk: (visitId: string, body: TalkRequest = {}) => request<TalkResponse>("POST", `/visits/${visitId}/talk`, body),
   decideSuggestion: (visitId: string, eventId: string, decision: "CONFIRMED" | "DISMISSED") =>
     request<Visit>("POST", `/visits/${visitId}/suggestions/${eventId}`, { decision }),
   /** field: camelCase or protocol label, e.g. "breathRate", "danger_signs.convulsions". */

@@ -2,11 +2,11 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api, ApiError } from "../api/client";
-import type { FindingSource } from "../api/types";
+import type { FindingSource, Suggestion } from "../api/types";
 import { Didi } from "../components/Didi";
 import { ErrorBox, Layout } from "../components/Layout";
 import { fmt, useLang, useT } from "../i18n";
-import { findingFor } from "../labels";
+import { factLabel, findingFor } from "../labels";
 import { PATHS } from "../App";
 import { childName, useVisit } from "../useVisit";
 import { factGroups } from "./parts/ExamParts";
@@ -31,6 +31,11 @@ const S = {
     missingSub: "जाँच के लिए इन सबका जवाब चाहिए। यहीं जवाब दीजिए, फिर दोबारा \"जाँचें\" दबाइए।",
     allAnswered: "सब जवाब मिल गए। अब \"जाँचें\" दबाइए।",
     unansweredN: "{n} जवाब बाकी",
+    undTitle: "दीदी ने क्या समझा",
+    undSub: "माँ ने बातचीत में इनकी पुष्टि की।",
+    days: "दिन",
+    yes: "हाँ",
+    no: "नहीं",
   },
   en: {
     title: "Check all findings",
@@ -50,6 +55,11 @@ const S = {
     missingSub: "The check needs every one of these. Answer them here, then press \"Check\" again.",
     allAnswered: "All answered. Now press \"Check\".",
     unansweredN: "{n} still to answer",
+    undTitle: "What Didi understood",
+    undSub: "The mother confirmed these in the conversation.",
+    days: "days",
+    yes: "yes",
+    no: "no",
   },
 };
 
@@ -68,6 +78,21 @@ export default function Review() {
     missingRef.current?.focus?.({ preventScroll: true });
   }, [missing]);
   const [busy, setBusy] = useState(false);
+  const [understood, setUnderstood] = useState<Suggestion[]>([]);
+  // what the mother confirmed to Didi's read-backs
+  useEffect(() => {
+    if (!visitId) return;
+    let live = true;
+    Promise.resolve()
+      .then(() => api.events(visitId, "SUGGESTION"))
+      .then((ev) => {
+        if (live) setUnderstood((ev as Suggestion[]).filter((s) => s.status === "CONFIRMED" && s.decidedBy === "caregiver:readback"));
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [visitId]);
 
   if (!visit) {
     return (
@@ -124,6 +149,22 @@ export default function Review() {
         )}
       </div>
       <ErrorBox error={err} />
+      {understood.length > 0 && (
+        <section className="card" aria-label={t.undTitle} data-testid="didi-understood" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+          <h2 style={{ fontSize: 28 }}>{t.undTitle}</h2>
+          <p style={{ margin: 0 }} className="muted">
+            {t.undSub}
+          </p>
+          <ul style={{ margin: 0, paddingLeft: 24, display: "flex", flexDirection: "column", gap: 6, fontSize: 22, fontWeight: 600 }}>
+            {understood.map((s) => (
+              <li key={s.eventId}>
+                {factLabel(s.label, lang)}: {typeof s.value === "number" ? `${s.value} ${t.days}` : s.value ? t.yes : t.no}
+                {s.quote && <span className="muted"> — “{s.quote}”</span>}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       {missing && (
         <section ref={missingRef} tabIndex={-1} className="card" role="region" aria-label={t.missingTitle} style={{ display: "flex", flexDirection: "column", gap: 14, border: "3px solid #D99A2B", background: "#FFFBF0" }}>
           <h2 style={{ fontSize: 28 }}>{t.missingTitle}</h2>

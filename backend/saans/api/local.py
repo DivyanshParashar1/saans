@@ -183,6 +183,9 @@ class Dev(BaseHTTPRequestHandler):
 
 
 def main() -> None:
+    from saans.envfile import load_env_file
+
+    load_env_file()  # backend/.env: CHAT_PROVIDER, CHAT_MODEL, OPENROUTER_API_KEY
     os.environ.setdefault("AWS_ACCESS_KEY_ID", "local")
     os.environ.setdefault("AWS_SECRET_ACCESS_KEY", "local")
     os.environ.pop("AWS_PROFILE", None)

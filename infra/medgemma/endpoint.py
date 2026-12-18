@@ -163,6 +163,8 @@ def variant(args, model_name: str) -> dict:
         "ContainerStartupHealthCheckTimeoutInSeconds": STARTUP_TIMEOUT_S,
         "ModelDataDownloadTimeoutInSeconds": STARTUP_TIMEOUT_S,
     }
+    if args.ami:  # the vLLM image is built on CUDA 12.9 and needs a recent NVIDIA driver on the host
+        v["InferenceAmiVersion"] = args.ami
     types = [
         args.instance_type,
         *[t for t in args.fallback_instance_types if t != args.instance_type],
@@ -284,6 +286,11 @@ def main(argv=None):
     p.add_argument("--region", default="ap-southeast-2")
     p.add_argument("--endpoint-name", default=ENDPOINT)
     p.add_argument("--instance-type", default=INSTANCE)
+    p.add_argument(
+        "--ami",
+        default="al2023-ami-sagemaker-inference-gpu-4-1",
+        help="host image for the GPU instance ('' = SageMaker's default)",
+    )
     p.add_argument(
         "--fallback-instance-types",
         nargs="*",

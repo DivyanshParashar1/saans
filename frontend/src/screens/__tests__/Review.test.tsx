@@ -11,7 +11,7 @@ import { renderAt, startVisit, wireApi } from "./screenTestUtils";
 
 vi.mock("../../api/client", async (orig) => {
   const actual = await orig<typeof import("../../api/client")>();
-  return { ...actual, api: { getVisit: vi.fn(), getChild: vi.fn(), setFinding: vi.fn(), assess: vi.fn(), me: vi.fn() } };
+  return { ...actual, api: { getVisit: vi.fn(), getChild: vi.fn(), setFinding: vi.fn(), assess: vi.fn(), me: vi.fn(), events: vi.fn() } };
 });
 
 const filled = visitFilled as unknown as Visit;
@@ -99,5 +99,32 @@ describe("Review", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Server broke");
     expect(screen.queryByRole("region", { name: "ये जवाब अभी बाकी हैं" })).toBeNull();
     expect(screen.getByTestId("where")).toHaveTextContent("/review");
+  });
+});
+
+describe("Review: what Didi understood", () => {
+  const sug = (over: Record<string, unknown>) => ({ visitId: V, at: "", type: "SUGGESTION", ...over });
+
+  it("lists findings the mother confirmed in the read-back, with her words", async () => {
+    wireApi(filled);
+    vi.mocked(api.events).mockResolvedValue([
+      sug({ eventId: "a", label: "cough_days", value: 4, quote: "four days", status: "CONFIRMED", decidedBy: "caregiver:readback" }),
+      sug({ eventId: "b", label: "danger_signs.convulsions", value: true, quote: "he had fits", status: "CONFIRMED", decidedBy: "worker" }),
+      sug({ eventId: "c", label: "danger_signs.lethargic", value: true, quote: "sleepy", status: "SUGGESTED" }),
+    ] as never);
+    at();
+    const box = await screen.findByTestId("didi-understood");
+    expect(box).toHaveTextContent("“four days”");
+    expect(box).not.toHaveTextContent("he had fits");
+    expect(box).not.toHaveTextContent("sleepy");
+    expect(api.events).toHaveBeenCalledWith(V, "SUGGESTION");
+  });
+
+  it("shows no summary when nothing was confirmed that way", async () => {
+    wireApi(filled);
+    vi.mocked(api.events).mockResolvedValue([]);
+    at();
+    await screen.findByTestId("review-spo2");
+    expect(screen.queryByTestId("didi-understood")).toBeNull();
   });
 });

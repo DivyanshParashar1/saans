@@ -244,6 +244,8 @@ export interface Suggestion {
   value: number | boolean;
   quote: string;
   status: SuggestionStatus;
+  /** who decided it, e.g. "caregiver:readback" when the mother confirmed Didi's read-back */
+  decidedBy?: string;
 }
 
 export interface Turn {

@@ -24,6 +24,11 @@ const S = {
     finish: "खत्म करें",
     finishing: "बंद हो रहा है...",
     child: "बच्चा",
+    opTitle: "MedGemma की राय (सिर्फ़ सलाह — निर्णय प्रोटोकॉल का है)",
+    opCond: "संभावित स्थिति",
+    opWhy: "कारण",
+    opCare: "सावधानियाँ",
+    opDiffers: "यह प्रोटोकॉल के नतीजे से अलग है — प्रोटोकॉल का नतीजा ही मान्य है",
   },
   en: {
     loading: "Loading...",
@@ -40,6 +45,11 @@ const S = {
     finish: "Finish",
     finishing: "Closing...",
     child: "the child",
+    opTitle: "MedGemma's view (advisory — the protocol decides)",
+    opCond: "Probable condition",
+    opWhy: "Reasoning",
+    opCare: "Precautions",
+    opDiffers: "Differs from the protocol result — protocol result stands",
   },
 };
 
@@ -164,6 +174,33 @@ export default function Result() {
           )}
         </section>
       </div>
+
+      {assessment.clinicalOpinion && (
+        <section aria-label={t.opTitle} data-testid="clinical-opinion" className="card" style={{ display: "flex", flexDirection: "column", gap: 10, border: "3px solid #0F6B6B" }}>
+          <h2 style={{ fontSize: 26 }}>{t.opTitle}</h2>
+          {!assessment.clinicalOpinion.consistentWithRules && (
+            <div role="alert" style={{ background: "#FFF0B8", border: "3px solid #7A3704", borderRadius: 12, padding: "10px 14px", fontSize: 20, fontWeight: 700, color: "#5A3A00" }}>
+              {t.opDiffers}
+            </div>
+          )}
+          <div style={{ fontSize: 22 }} lang="en">
+            <strong>{t.opCond}:</strong> {assessment.clinicalOpinion.probableCondition}
+          </div>
+          <div style={{ fontSize: 20 }} lang="en">
+            <strong>{t.opWhy}:</strong> {assessment.clinicalOpinion.reasoning}
+          </div>
+          {assessment.clinicalOpinion.precautions.length > 0 && (
+            <div style={{ fontSize: 20 }}>
+              <strong>{t.opCare}:</strong>
+              <ul lang="en" style={{ margin: "4px 0 0", paddingLeft: 24 }}>
+                {assessment.clinicalOpinion.precautions.map((p) => (
+                  <li key={p}>{p}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </section>
+      )}
 
       {showFollowUp && (
         <div role="status" className="card" style={{ fontSize: 22, fontWeight: 700 }}>

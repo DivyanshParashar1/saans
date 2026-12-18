@@ -5,10 +5,10 @@ from __future__ import annotations
 from typing import Any
 
 from datagen.classinfo import CLASS_LABEL_EN, IMNCI_PHRASE
-from datagen.prompts.inference import render_slip_facts
+from datagen.prompts.inference import FAMILY_GUIDE, render_slip_facts
 from rules import Findings, RulesResult
 
-SLIP_PROMPT_VERSION = "slip-v2"
+SLIP_PROMPT_VERSION = "slip-v3"
 
 SYSTEM = (
     "[task:slip_generation]\n"
@@ -53,7 +53,8 @@ def build_slip_prompt(
         "to look after the child at home or until reaching the hospital. Pick the most relevant care_options "
         "from the facts and say them simply; add nothing else. No medicine, no home remedy, no steam, no oil, "
         "no cold bath.\n\n"
-        f"Guidance for this class: {_CLASS_GUIDE[cls]}\n{caution}"
+        f"Guidance for this class: {_CLASS_GUIDE[cls]}\n"
+        f"What family_hi must and must not say: {FAMILY_GUIDE[cls]}\n{caution}"
         f"NEVER write any drug name, dose, quantity or frequency. If treatment is relevant write exactly "
         f'"{IMNCI_PHRASE}".\n'
         "Do not invent findings that are not in the facts.\n"

@@ -13,7 +13,7 @@ from typing import Any
 from datagen.classinfo import CLASS_LABEL_EN, LABEL_KEYS, PROTOCOL_CONDITION_EN, care_actions
 from rules import Findings, RulesResult
 
-INFERENCE_PROMPT_VERSION = "inference-v2"
+INFERENCE_PROMPT_VERSION = "inference-v3"
 
 EXTRACT_SYSTEM = (
     "You extract danger signs from a mother's spoken complaint about her child's cough. "
@@ -34,6 +34,23 @@ SLIP_SYSTEM = (
     "care_hi (list of 2 to 4 short Hindi sentences in Devanagari: how to care for the child at home or until "
     "reaching the hospital, chosen ONLY from the care_options in the facts; never a medicine or home remedy)."
 )
+
+# What the family lines must and must not say, per class. One source for inference and training-data prompts.
+FAMILY_GUIDE = {
+    "REFER_URGENT": "Go to the hospital immediately; do not wait; keep the child warm and upright on the way.",
+    "REFER_NOW": "Go to the hospital/CHC today, now; name where to go; danger signs to watch on the way.",
+    "REFER_EVAL": "Go to the PHC/CHC for a check-up soon; say it is not an emergency; no diagnosis.",
+    "TREAT": (
+        "The ANM treats the child here at the sub-centre and gives follow-up; care at home and come back on "
+        "the follow-up day; ONLY IF danger signs appear (fast or hard breathing, cannot drink, very sleepy, "
+        "fits) say 'if ... then go to the hospital immediately'. Do NOT tell the family to go to a doctor or "
+        "hospital now."
+    ),
+    "HOME_CARE": (
+        "Home care only; come back if not better in a few days; ONLY IF danger signs appear say 'if ... then "
+        "go to the hospital immediately'. Do NOT tell the family to go to a doctor or hospital now."
+    ),
+}
 
 
 def build_extract_messages(complaint: str) -> list[dict[str, str]]:
@@ -75,6 +92,7 @@ def build_slip_messages(
         "Write the slip for these confirmed facts. The class is fixed; use its class_label wording in both "
         "nurse_explanation and mo_note, and name the protocol_condition in mo_note. "
         "care_hi uses only the care_options.\n"
+        f"family_hi rule for this class: {FAMILY_GUIDE[rules_result.cls.value]}\n"
         f"<facts>\n{facts}\n</facts>\nReturn the JSON."
     )
     return [{"role": "system", "content": SLIP_SYSTEM}, {"role": "user", "content": user}]

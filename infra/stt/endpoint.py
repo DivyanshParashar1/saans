@@ -35,6 +35,9 @@ CONFIG = "saans-stt-config"
 ROLE_STACK = "saans-stt-role"
 HF_MODEL_ID = "ai4bharat/indic-conformer-600m-multilingual"
 HF_SECRET = "saans/hf-token"
+# English speech-to-text (IndicConformer has no English): Whisper base.en, Apache-2.0, pinned commit.
+EN_MODEL_ID = "openai/whisper-base.en"
+EN_REVISION = "911407f4214e0e1d82085af863093ec0b66f9cd6"
 INSTANCE = "ml.m5.xlarge"  # 4 vCPU, 16 GB; ~USD 0.23/h in Sydney
 IMAGE = "763104351884.dkr.ecr.{region}.amazonaws.com/pytorch-inference:2.6.0-cpu-py312-ubuntu22.04-sagemaker"
 STARTUP_TIMEOUT_S = 1800  # pip install + 2.6 GB weights download + warm-up
@@ -47,6 +50,11 @@ SAMPLES = [
     ("साँस लेते समय सीटी जैसी आवाज़ आती है और होंठ नीले हो गए", ["सीटी", "नीले"]),
     ("नहीं, उल्टी नहीं हुई", ["नहीं", "उल्टी"]),
     ("दो हफ्ते से खांसी है, बुखार भी है", ["हफ्ते", "बुखार"]),
+]
+SAMPLES_EN = [
+    ("My son has been coughing for four days.", ["coughing", "four"]),
+    ("Last night he had a fit and his body was shaking.", ["fit", "shaking"]),
+    ("Yes, that's right.", ["yes", "right"]),
 ]
 
 
@@ -70,8 +78,8 @@ def exists(fn, **kw) -> bool:
         raise
 
 
-def polly_wav(session, text: str, rate: int = 16000) -> bytes:
-    """Hindi speech from Polly (Kajal) as mono 16-bit WAV: a stand-in for a recorded answer."""
+def polly_wav(session, text: str, rate: int = 16000, lang: str = "hi-IN") -> bytes:
+    """Speech from Polly (Kajal) as mono 16-bit WAV: a stand-in for a recorded answer."""
     pcm = (
         session.client("polly")
         .synthesize_speech(
@@ -80,7 +88,7 @@ def polly_wav(session, text: str, rate: int = 16000) -> bytes:
             SampleRate=str(rate),
             VoiceId="Kajal",
             Engine="neural",
-            LanguageCode="hi-IN",
+            LanguageCode=lang,
         )["AudioStream"]
         .read()
     )
@@ -93,15 +101,15 @@ def polly_wav(session, text: str, rate: int = 16000) -> bytes:
     return buf.getvalue()
 
 
-def report(results) -> None:
+def report(results, samples=SAMPLES) -> None:
     hits = 0
-    for (text, must), (heard, ms) in zip(SAMPLES, results, strict=True):
-        found = [w for w in must if w in heard]
+    for (text, must), (heard, ms) in zip(samples, results, strict=True):
+        found = [w for w in must if w.lower() in heard.lower()]
         hits += len(found) == len(must)
         print(
             f"said : {text}\nheard: {heard}\n       {ms} ms, key words {len(found)}/{len(must)}\n"
         )
-    print(f"{hits}/{len(SAMPLES)} sentences kept every key word")
+    print(f"{hits}/{len(samples)} sentences kept every key word")
 
 
 def code_tarball() -> bytes:
@@ -138,6 +146,8 @@ def cmd_deploy(args, session, sm, rt):
         "HF_SECRET_ID": HF_SECRET,
         "STT_DECODER": args.decoder,
         "STT_LANGUAGE": "hi",
+        "EN_MODEL_ID": args.en_model_id,
+        "EN_REVISION": args.en_revision,
     }
     for kind, name, fn in (
         ("config", CONFIG, sm.delete_endpoint_config),
@@ -237,6 +247,20 @@ def cmd_smoke(args, session, sm, rt):
         out = json.loads(r["Body"].read())
         results.append((out["text"], out["ms"]))
     report(results)
+    if not args.en_model_id:
+        return
+    import base64
+
+    results = []
+    for text, _ in SAMPLES_EN:
+        body = {"language": "en", "audioBase64": base64.b64encode(polly_wav(session, text, lang="en-IN")).decode()}
+        r = rt.invoke_endpoint(
+            EndpointName=args.endpoint_name, ContentType="application/json", Body=json.dumps(body)
+        )
+        out = json.loads(r["Body"].read())
+        results.append((out["text"], out["ms"]))
+    print("--- English")
+    report(results, SAMPLES_EN)
 
 
 def cmd_local(args, session, sm, rt):
@@ -280,6 +304,8 @@ def main(argv=None):
         "--revision", help="Hugging Face commit to pin (required for deploy)"
     )
     p.add_argument("--decoder", default="rnnt", choices=["rnnt", "ctc"])
+    p.add_argument("--en-model-id", default=EN_MODEL_ID, help="English Whisper model ('' disables English)")
+    p.add_argument("--en-revision", default=EN_REVISION)
     args = p.parse_args(argv)
     session = boto3.Session(profile_name=args.profile, region_name=args.region)
     sm = session.client("sagemaker")

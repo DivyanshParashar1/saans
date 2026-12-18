@@ -94,18 +94,24 @@ class SageMakerTranscriber:
         )
 
     def transcribe(self, wav: bytes, language: str = "hi") -> Transcript:
+        """``language`` "hi" (IndicConformer) or "en" (Whisper English), chosen inside the endpoint."""
+        import base64
+
+        if language not in ("hi", "en"):
+            raise ValueError("language must be 'hi' or 'en'")
         started = time.monotonic()
         resp = self._client.invoke_endpoint(
             EndpointName=self.endpoint,
-            ContentType="audio/wav",
+            ContentType="application/json",
             Accept="application/json",
-            Body=wav,
+            Body=json.dumps({"language": language, "audioBase64": base64.b64encode(wav).decode("ascii")}),
         )
         data = json.loads(resp["Body"].read())
         text = data.get("text") if isinstance(data, dict) else None
         if not isinstance(text, str):
             raise RuntimeError("speech endpoint returned no text")
-        return Transcript(text.strip(), self.name, int((time.monotonic() - started) * 1000))
+        provider = data.get("model") or self.name
+        return Transcript(text.strip(), str(provider), int((time.monotonic() - started) * 1000))
 
 
 class FakeTranscriber:

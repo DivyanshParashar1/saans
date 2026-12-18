@@ -367,6 +367,9 @@ def patch_findings(req):
 
 
 def assess(req):
+    import logging
+    import os
+
     from saans.agents.assessment import default_deps, run_assessment
     from saans.llm.factory import get_model_client
 
@@ -375,9 +378,31 @@ def assess(req):
         raise bad_request(f"visit is {visit.status.value}")
     child = req.store.get_child(visit.child_id)
     started = time.monotonic()
+    # The talking agent's chat model writes the slip; MedGemma (when its endpoint is set) gives an opinion.
+    # With no usable chat model (not configured, or no key) MedGemma / the fake writes the slip as before.
+    writer = None
+    try:
+        from saans.chat.adapter import ChatModelAdapter
+        from saans.chat.config import get_chat_client
+
+        chat = get_chat_client()
+        if chat.provider != "fake":
+            writer = ChatModelAdapter(chat)
+    except Exception:
+        logging.getLogger(__name__).warning(
+            "chat client unavailable: MedGemma writes the slip", exc_info=True
+        )
+    medgemma = get_model_client() if os.environ.get("MEDGEMMA_ENDPOINT") else None
     try:
         events = req.store.events(visit.visit_id)
-        result = run_assessment(visit, child, get_model_client(), events=events, **default_deps())
+        result = run_assessment(
+            visit,
+            child,
+            writer or medgemma or get_model_client(),
+            clinical=medgemma if writer else None,
+            events=events,
+            **default_deps(),
+        )
     except MissingFindings as e:
         # The review screen shows these for the worker to answer before assessing.
         raise bad_request(str(e), missing=e.missing) from e

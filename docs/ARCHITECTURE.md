@@ -314,6 +314,8 @@ Two stores (identified vs de-identified), retraining never deploys automatically
 
 The 60 cases: 15 boundary, 15 danger-sign, 10 red-flag, 10 plain cough/cold (incl. ≥ 14 days), 10 history-raises-caution.
 
+How to write the cases and run the benchmark: [EVAL.md](EVAL.md).
+
 ---
 
 ## 6. Where things stand (Dec 17)

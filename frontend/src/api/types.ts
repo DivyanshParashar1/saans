@@ -184,6 +184,17 @@ export interface FollowUp {
   outcome?: FollowUpOutcome;
 }
 
+/** Read-only names the backend adds to visits (never stored). Keys are missing when unknown. */
+export interface VisitDisplay {
+  childName?: string;
+  childNameHi?: string;
+  workerName?: string;
+  workerNameHi?: string;
+  workerTitle?: string;
+  fromFacilityName?: string;
+  toFacilityName?: string;
+}
+
 export interface Visit {
   visitId: string;
   childId: string;
@@ -205,6 +216,7 @@ export interface Visit {
   referral?: Referral;
   moReview?: MoReview;
   followUp?: FollowUp | null;
+  display?: VisitDisplay;
   version: number;
 }
 

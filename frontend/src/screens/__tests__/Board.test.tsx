@@ -46,6 +46,22 @@ test("lists referrals with class, reasons and status", async () => {
   expect(api.board).toHaveBeenCalledWith({ date: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) });
 });
 
+test("shows child, worker and facility names, not ids", async () => {
+  renderIt();
+  const card = await screen.findByTestId("board-card");
+  expect(card).toHaveTextContent("Aarav");
+  expect(card).toHaveTextContent("From: Sister Sunita (Rampur Sub-Centre)");
+  expect(card).not.toHaveTextContent(visits[0].workerId);
+});
+
+test("keeps names after the visit is updated without display", async () => {
+  vi.mocked(api.received).mockResolvedValue({ ...visits[0], display: undefined, referral: { ...visits[0].referral!, status: "RECEIVED" } });
+  renderIt();
+  await userEvent.click(await screen.findByRole("button", { name: "Received — ready" }));
+  expect(await screen.findByText("Received", { selector: ".tag" })).toBeInTheDocument();
+  expect(screen.getByTestId("board-card")).toHaveTextContent("Sister Sunita");
+});
+
 test("marks a referral received", async () => {
   vi.mocked(api.received).mockResolvedValue({ ...visits[0], referral: { ...visits[0].referral!, status: "RECEIVED" } });
   renderIt();

@@ -1,7 +1,7 @@
 // 13 PHC board for the MO (ui/Board.dc.html): today's referrals, mark received, record the MO review.
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../api/client";
-import type { Child, MoDiagnosis, MoDisposition, RiskClass, Visit } from "../api/types";
+import type { MoDiagnosis, MoDisposition, RiskClass, Visit } from "../api/types";
 import { ErrorBox, Layout } from "../components/Layout";
 import { fmt, useLang, useT } from "../i18n";
 import { CLASS_INFO } from "../labels";
@@ -170,7 +170,9 @@ function BoardReviewForm({ visit, onSaved, onCancel }: { visit: Visit; onSaved: 
   );
 }
 
-function BoardCard({ visit, child, onChange }: { visit: Visit; child?: Child; onChange: (v: Visit) => void }) {
+const TITLE = { SISTER: { hi: "सिस्टर", en: "Sister" }, DR: { hi: "डॉ.", en: "Dr" } } as Record<string, { hi: string; en: string }>;
+
+function BoardCard({ visit, onChange }: { visit: Visit; onChange: (v: Visit) => void }) {
   const t = useT(S);
   const { lang } = useLang();
   const [open, setOpen] = useState(false);
@@ -179,7 +181,12 @@ function BoardCard({ visit, child, onChange }: { visit: Visit; child?: Child; on
   const cls = visit.rules?.riskClass ?? "OUT_OF_SCOPE";
   const info = CLASS_INFO[cls];
   const status = visit.referral?.status ?? "SENT";
-  const name = child ? (lang === "hi" ? (child.nameHi ?? child.name) : child.name) : "…";
+  const d = visit.display;
+  const name = d?.childName ? (lang === "hi" ? (d.childNameHi ?? d.childName) : d.childName) : "…";
+  const worker = d?.workerName
+    ? [d.workerTitle ? TITLE[d.workerTitle]?.[lang] : "", lang === "hi" ? (d.workerNameHi ?? d.workerName) : d.workerName].filter(Boolean).join(" ")
+    : visit.workerId;
+  const fromPlace = d?.fromFacilityName ? ` (${d.fromFacilityName})` : "";
   const m = visit.ageMonths;
   const age = m < 24 ? fmt(t.months, { n: m }) : fmt(t.years, { n: Math.floor(m / 12) });
   const review = visit.moReview;
@@ -207,7 +214,7 @@ function BoardCard({ visit, child, onChange }: { visit: Visit; child?: Child; on
         <span className="hd" style={{ fontSize: 22, padding: "2px 12px", borderRadius: 12, background: info.bg, color: info.color }}>{info[lang]}</span>
       </div>
       <div style={{ fontSize: 19 }}>
-        {t.at}: {clock(referredAt(visit))} · {t.from}: {visit.workerId}
+        {t.at}: {clock(referredAt(visit))} · {t.from}: {worker}{fromPlace}
       </div>
       <ul style={{ margin: 0, paddingLeft: 22, fontSize: 19 }}>
         {visit.rules?.firedRules.map((r) => (
@@ -247,7 +254,6 @@ export default function Board() {
   const t = useT(S);
   const [date, setDate] = useState(indiaToday);
   const [visits, setVisits] = useState<Visit[] | null>(null);
-  const [children, setChildren] = useState<Record<string, Child>>({});
   const [error, setError] = useState<unknown>(null);
 
   const load = useCallback(async () => {
@@ -265,18 +271,8 @@ export default function Board() {
     void load();
   }, [load]);
 
-  useEffect(() => {
-    if (!visits) return;
-    const need = [...new Set(visits.map((v) => v.childId))].filter((id) => !children[id]);
-    need.forEach((id) =>
-      api.getChild(id).then(
-        (c) => setChildren((prev) => ({ ...prev, [id]: c })),
-        () => {},
-      ),
-    );
-  }, [visits, children]);
-
-  const replace = (v: Visit) => setVisits((list) => list?.map((x) => (x.visitId === v.visitId ? v : x)) ?? list);
+  const replace = (v: Visit) =>
+    setVisits((list) => list?.map((x) => (x.visitId === v.visitId ? { ...v, display: v.display ?? x.display } : x)) ?? list);
 
   return (
     <Layout wide>
@@ -312,7 +308,7 @@ export default function Board() {
           </div>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(min(330px,100%),1fr))", gap: 20, alignItems: "start" }}>
             {sortBoard(visits).map((v) => (
-              <BoardCard key={v.visitId} visit={v} child={children[v.childId]} onChange={replace} />
+              <BoardCard key={v.visitId} visit={v} onChange={replace} />
             ))}
           </div>
         </>

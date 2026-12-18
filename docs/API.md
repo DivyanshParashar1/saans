@@ -22,6 +22,7 @@ the rules engine and the training prompts, so serving uses the same prompts as t
 | GET | `/visits/{visitId}/events` | `?type=` | events |
 | POST | `/visits/{visitId}/intake` | `{text?}` (omit to start) | `{visit, questionHi, questionAudioUrl, targetFact, suggestions[], done}`; `questionAudioUrl` is a 1-hour link to Saans Didi's Polly audio, or null |
 | POST | `/visits/{visitId}/intake/audio` | `{audioBase64}`: 16 kHz mono 16-bit WAV, 0.3–30 s | the intake response plus `transcript`, `heard: true`, `sttProvider`; or `{transcript: "", heard: false}` (nothing heard) or `{transcript: null, heard: false, error: "speech_unavailable"}` (ask again; the visit is unchanged) |
+| POST | `/visits/{visitId}/talk` | `{text?, audioBase64?, language?, interrupted?}` (none of the first two starts the conversation) | the talking-agent turn, see below |
 | POST | `/visits/{visitId}/suggestions/{eventId}` | `{decision: CONFIRMED\|DISMISSED}` | visit (confirmed value copied into findings, source `AGENT_SUGGESTED_CONFIRMED`) |
 | PATCH | `/visits/{visitId}/findings` | `{field, value, source}` e.g. `breathRate`, `dangerSigns.convulsions` | visit |
 | POST | `/visits/{visitId}/assess` | | visit with rules, assessment, outputs, referral, followUp. **400** with `error.missing` (protocol labels such as `danger_signs.convulsions`) until every measurement and sign is answered |
@@ -60,3 +61,58 @@ Optimistic-lock conflicts return **409**; missing items **404**; validation **40
 | Agents | `backend/saans/agents/**` (except `__init__.py` contract), `backend/saans/llm/**`, `backend/saans/outputs/**`, `backend/tests/agents/**` |
 | Infra | `infra/api.yaml`, `infra/medgemma/**`, `backend/saans/auth/**`, `backend/tests/auth/**`, `infra/README.md` |
 | Pipeline | `backend/saans/pipeline/**`, `backend/tests/pipeline/**` |
+
+
+## Talking agent: `POST /visits/{visitId}/talk`
+
+One conversation turn with Saans Didi (design: `docs/VOICE_MODE.md`). The visit must be in `INTAKE`.
+
+Request (all fields optional):
+
+```json
+{
+  "text": "typed words (used instead of audio)",
+  "audioBase64": "16 kHz mono 16-bit WAV, 0.3-30 s",
+  "language": "en | hi",
+  "interrupted": {"eventId": "<Didi's last TURN event id>", "playedChars": 42}
+}
+```
+
+* No `text` and no `audioBase64`: Didi's opening (a greeting and an open question). If the conversation has
+  already started it says nothing new and returns the current state.
+* `language` switches the visit's language (`visit.intake.language`) from this turn on; it picks the
+  speech-to-text model, the reply language and the Polly voice language (`en-IN` / `hi-IN`).
+* `interrupted`: only the first `playedChars` characters of that Didi turn were heard. It is stored in
+  `visit.intake.interrupted` and the turn is cut there (with "...") when the chat history is rebuilt.
+  A 400 if it is malformed; an unknown `eventId` is ignored.
+
+Response (200):
+
+```json
+{
+  "visit": {"...": "as GET /visits/{id}"},
+  "language": "en",
+  "transcript": "what was heard, or null for typed text",
+  "heard": true,
+  "reply": {"eventId": "01...", "text": "So the cough started four days ago, is that right?"},
+  "replyAudioBase64": "<mp3 or null>",
+  "understood": [{"fact": "cough_days", "value": 4, "quote": "four days", "status": "PENDING", "eventId": "01..."}],
+  "missing": ["danger_signs.convulsions"],
+  "done": false,
+  "timings": {"sttMs": 520, "chatMs": 900, "ttsMs": 850, "totalMs": 2400},
+  "error": null
+}
+```
+
+* `understood`: the latest suggestion per fact; `status` is `PENDING` (noted, waiting for her yes), `CONFIRMED`
+  (she said yes to the read-back; the finding is stored with source `AGENT_SUGGESTED_CONFIRMED`) or `DENIED`.
+* `missing`: askable protocol facts still unknown (measurements are never listed).
+* `done: true`: Didi has said goodbye and the visit moved to `EXAM` (all facts known, or about 12 mother turns).
+* `replyAudioBase64` is null when the voice is off (`OUTPUT_BUCKET` unset) or Polly failed: show the text.
+  `POLLY_ENGINE` (`generative` by default, or `neural`) picks the Polly engine; the voice is Kajal.
+* `error: "chat_unavailable"`: the chat model failed twice; `reply` is the next question-bank question.
+* Speech failure on audio input returns `{"transcript": null, "heard": false, "error": "speech_unavailable"}`
+  and changes nothing; silence returns `{"transcript": "", "heard": false}`.
+* Turns are stored as TURN events: `textEn` for English turns, `textHi` for Hindi turns (the other is empty).
+  Each turn also writes an `AGENT_RUN` event (model id, tokens, latency, tool calls; `error` carries
+  `chat_unavailable` or the reply-gate decisions such as `gate: retry: ...` / `gate: fallback: ...`).

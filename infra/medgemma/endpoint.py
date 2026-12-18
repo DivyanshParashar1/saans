@@ -50,7 +50,10 @@ def names(endpoint_name: str) -> tuple[str, str]:
 
 def clients(profile: str, region: str):
     s = boto3.Session(profile_name=profile, region_name=region)
-    rt = s.client("sagemaker-runtime", config=Config(read_timeout=180, retries={"max_attempts": 1}))
+    rt = s.client(
+        "sagemaker-runtime",
+        config=Config(read_timeout=180, retries={"max_attempts": 1}),
+    )
     return s, s.client("sagemaker"), rt
 
 
@@ -77,9 +80,17 @@ def role_arn(session, args) -> str:
 
 def hf_token(session) -> str:
     """The secret may be a plain token or console key/value JSON such as {"hf-token": "hf_..."}."""
-    raw = session.client("secretsmanager").get_secret_value(SecretId=HF_SECRET)["SecretString"].strip()
+    raw = (
+        session.client("secretsmanager")
+        .get_secret_value(SecretId=HF_SECRET)["SecretString"]
+        .strip()
+    )
     if raw.startswith("{"):
-        values = [v for v in json.loads(raw).values() if isinstance(v, str) and v.strip().startswith("hf_")]
+        values = [
+            v
+            for v in json.loads(raw).values()
+            if isinstance(v, str) and v.strip().startswith("hf_")
+        ]
         if len(values) != 1:
             sys.exit(f"secret {HF_SECRET} is JSON but has no single hf_ token value")
         return values[0].strip()
@@ -88,7 +99,9 @@ def hf_token(session) -> str:
 
 def cmd_deploy(args, session, sm, rt):
     if exists(sm.describe_endpoint, EndpointName=args.endpoint_name):
-        sys.exit(f"endpoint {args.endpoint_name} already exists; run `stop` first (or `destroy`)")
+        sys.exit(
+            f"endpoint {args.endpoint_name} already exists; run `stop` first (or `destroy`)"
+        )
     model_name, config_name = names(args.endpoint_name)
     if args.model_s3_uri:
         # Merged weights in S3 (uncompressed prefix): vLLM loads them from the local model dir.
@@ -96,7 +109,11 @@ def cmd_deploy(args, session, sm, rt):
         env = {"SM_VLLM_MODEL": model_ref}
     else:
         model_ref = args.hf_model_id
-        env = {"SM_VLLM_MODEL": model_ref, "HF_MODEL_ID": model_ref, "HF_TOKEN": hf_token(session)}
+        env = {
+            "SM_VLLM_MODEL": model_ref,
+            "HF_MODEL_ID": model_ref,
+            "HF_TOKEN": hf_token(session),
+        }
     env |= {
         "SM_VLLM_DTYPE": "bfloat16",
         "SM_VLLM_MAX_MODEL_LEN": "8192",
@@ -124,28 +141,51 @@ def cmd_deploy(args, session, sm, rt):
                 "CompressionType": "None",
             }
         }
-    sm.create_model(ModelName=model_name, ExecutionRoleArn=role_arn(session, args), PrimaryContainer=container)
-    sm.create_endpoint_config(
-        EndpointConfigName=config_name,
-        ProductionVariants=[
-            {
-                "VariantName": "AllTraffic",
-                "ModelName": model_name,
-                "InstanceType": args.instance_type,
-                "InitialInstanceCount": 1,
-                "ContainerStartupHealthCheckTimeoutInSeconds": STARTUP_TIMEOUT_S,
-                "ModelDataDownloadTimeoutInSeconds": STARTUP_TIMEOUT_S,
-            }
-        ],
+    sm.create_model(
+        ModelName=model_name,
+        ExecutionRoleArn=role_arn(session, args),
+        PrimaryContainer=container,
     )
+    create_config(sm, args, model_name, config_name)
     sm.create_endpoint(EndpointName=args.endpoint_name, EndpointConfigName=config_name)
-    print("endpoint creating (10-25 min); waiting. Ctrl-C is safe, check with `status`.")
+    print(
+        "endpoint creating (10-25 min); waiting. Ctrl-C is safe, check with `status`."
+    )
     wait(sm, args.endpoint_name)
+
+
+def variant(args, model_name: str) -> dict:
+    """One instance; when the first type has no capacity, SageMaker tries the fallbacks in order."""
+    v = {
+        "VariantName": "AllTraffic",
+        "ModelName": model_name,
+        "InitialInstanceCount": 1,
+        "ContainerStartupHealthCheckTimeoutInSeconds": STARTUP_TIMEOUT_S,
+        "ModelDataDownloadTimeoutInSeconds": STARTUP_TIMEOUT_S,
+    }
+    types = [
+        args.instance_type,
+        *[t for t in args.fallback_instance_types if t != args.instance_type],
+    ]
+    if len(types) == 1:
+        v["InstanceType"] = types[0]
+    else:
+        v["InstancePools"] = [
+            {"InstanceType": t, "Priority": i + 1} for i, t in enumerate(types)
+        ]
+    return v
+
+
+def create_config(sm, args, model_name: str, config_name: str) -> None:
+    sm.create_endpoint_config(
+        EndpointConfigName=config_name, ProductionVariants=[variant(args, model_name)]
+    )
 
 
 def wait(sm, name: str) -> None:
     sm.get_waiter("endpoint_in_service").wait(
-        EndpointName=name, WaiterConfig={"Delay": 30, "MaxAttempts": STARTUP_TIMEOUT_S // 30 + 20}
+        EndpointName=name,
+        WaiterConfig={"Delay": 30, "MaxAttempts": STARTUP_TIMEOUT_S // 30 + 20},
     )
     print("InService")
 
@@ -171,9 +211,23 @@ def cmd_stop(args, session, sm, rt):
 
 
 def cmd_start(args, session, sm, rt):
-    config_name = names(args.endpoint_name)[1]
-    if not exists(sm.describe_endpoint_config, EndpointConfigName=config_name):
-        sys.exit("no kept endpoint config; run `deploy`")
+    model_name, config_name = names(args.endpoint_name)
+    if not exists(sm.describe_model, ModelName=model_name):
+        sys.exit("no kept model; run `deploy`")
+    try:  # a failed endpoint (e.g. no GPU capacity) must be removed before it can be recreated
+        if (
+            sm.describe_endpoint(EndpointName=args.endpoint_name)["EndpointStatus"]
+            == "Failed"
+        ):
+            sm.delete_endpoint(EndpointName=args.endpoint_name)
+            sm.get_waiter("endpoint_deleted").wait(EndpointName=args.endpoint_name)
+            print("removed the failed endpoint")
+    except ClientError:
+        pass
+    # Rebuild the config so the current instance types and fallbacks apply.
+    if exists(sm.describe_endpoint_config, EndpointConfigName=config_name):
+        sm.delete_endpoint_config(EndpointConfigName=config_name)
+    create_config(sm, args, model_name, config_name)
     sm.create_endpoint(EndpointName=args.endpoint_name, EndpointConfigName=config_name)
     print("endpoint creating; waiting.")
     wait(sm, args.endpoint_name)
@@ -196,15 +250,23 @@ def cmd_destroy(args, session, sm, rt):
 def cmd_smoke(args, session, sm, rt):
     body = {
         "messages": [
-            {"role": "system", "content": "आप एक सहायक स्वास्थ्य सहायक हैं। हिंदी में छोटा उत्तर दें।"},
-            {"role": "user", "content": "बच्चे को तीन दिन से खांसी है और वह तेज़ साँस ले रहा है। मुझे क्या पूछना चाहिए?"},
+            {
+                "role": "system",
+                "content": "आप एक सहायक स्वास्थ्य सहायक हैं। हिंदी में छोटा उत्तर दें।",
+            },
+            {
+                "role": "user",
+                "content": "बच्चे को तीन दिन से खांसी है और वह तेज़ साँस ले रहा है। मुझे क्या पूछना चाहिए?",
+            },
         ],
         "max_tokens": 200,
         "temperature": 0.2,
     }
     t = time.time()
     r = rt.invoke_endpoint(
-        EndpointName=args.endpoint_name, ContentType="application/json", Body=json.dumps(body)
+        EndpointName=args.endpoint_name,
+        ContentType="application/json",
+        Body=json.dumps(body),
     )
     out = json.loads(r["Body"].read())
     print(out["choices"][0]["message"]["content"])
@@ -212,15 +274,30 @@ def cmd_smoke(args, session, sm, rt):
 
 
 def main(argv=None):
-    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("command", choices=["deploy", "status", "stop", "start", "smoke", "destroy"])
+    p = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    p.add_argument(
+        "command", choices=["deploy", "status", "stop", "start", "smoke", "destroy"]
+    )
     p.add_argument("--profile", default="saans")
     p.add_argument("--region", default="ap-southeast-2")
     p.add_argument("--endpoint-name", default=ENDPOINT)
     p.add_argument("--instance-type", default=INSTANCE)
+    p.add_argument(
+        "--fallback-instance-types",
+        nargs="*",
+        default=["ml.g5.xlarge"],
+        help="tried in order when the first type has no capacity (same 24 GB GPU memory)",
+    )
     p.add_argument("--hf-model-id", default=HF_MODEL_ID)
-    p.add_argument("--model-s3-uri", help="deploy merged weights from this S3 prefix instead of --hf-model-id")
-    p.add_argument("--role-arn", help=f"default: RoleArn output of the {ROLE_STACK} stack")
+    p.add_argument(
+        "--model-s3-uri",
+        help="deploy merged weights from this S3 prefix instead of --hf-model-id",
+    )
+    p.add_argument(
+        "--role-arn", help=f"default: RoleArn output of the {ROLE_STACK} stack"
+    )
     args = p.parse_args(argv)
     session, sm, rt = clients(args.profile, args.region)
     globals()[f"cmd_{args.command}"](args, session, sm, rt)

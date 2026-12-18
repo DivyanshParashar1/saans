@@ -11,7 +11,7 @@ out() { aws cloudformation describe-stacks --stack-name "saans-$STAGE-api" --que
 APP_ID=$(aws amplify list-apps --query "apps[?name=='saans-check-web'].appId | [0]" --output text)
 if [ "$APP_ID" = "None" ]; then
   APP_ID=$(aws amplify create-app --name saans-check-web --platform WEB --query app.appId --output text \
-    --custom-rules '[{"source":"</^[^.]+$|\\.(?!(css|gif|ico|jpg|js|png|txt|svg|woff|woff2|ttf|map|json|webp)$)([^.]+$)/>","target":"/index.html","status":"200"}]')
+    --custom-rules '[{"source":"</^[^.]+$|\\.(?!(css|gif|ico|jpg|js|mjs|wasm|onnx|png|txt|svg|woff|woff2|ttf|map|json|webp|mp3)$)([^.]+$)/>","target":"/index.html","status":"200"}]')
 fi
 aws amplify get-branch --app-id "$APP_ID" --branch-name "$BRANCH" >/dev/null 2>&1 || \
   aws amplify create-branch --app-id "$APP_ID" --branch-name "$BRANCH" --stage DEVELOPMENT >/dev/null

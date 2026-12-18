@@ -70,6 +70,17 @@ class PollySpeech:
         )
         return resp["AudioStream"].read()
 
+    def reply_mp3(self, text: str, language: str = "en") -> bytes:
+        """One spoken reply as MP3 bytes. Engine from ``POLLY_ENGINE`` (default generative)."""
+        resp = self._polly.synthesize_speech(
+            Text=text[:MAX_POLLY_CHARS],
+            OutputFormat="mp3",
+            VoiceId=self.voice,
+            Engine=os.environ.get("POLLY_ENGINE", "generative"),
+            LanguageCode="hi-IN" if language == "hi" else "en-IN",
+        )
+        return resp["AudioStream"].read()
+
     def question_url(self, text_hi: str) -> str:
         """A short-lived link to Saans Didi speaking ``text_hi``. Each question is synthesized once and cached
         in S3 under a hash of the voice and text, so the fixed question bank costs one Polly call per question."""
@@ -139,3 +150,15 @@ def from_env() -> PollySpeech | None:
     if not bucket:
         return None
     return PollySpeech(bucket, os.environ.get("POLLY_VOICE", "Kajal"))
+
+
+def reply_audio(text: str, language: str = "en", speech: PollySpeech | None = None) -> bytes | None:
+    """Saans Didi's spoken reply as MP3 bytes, or None when speech is not configured or Polly fails.
+    Never raises: a voice failure must not break the visit (the app then shows text only)."""
+    if not text:
+        return None
+    try:
+        speech = speech or from_env()
+        return speech.reply_mp3(text, language) if speech else None
+    except Exception:  # noqa: BLE001
+        return None

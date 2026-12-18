@@ -55,6 +55,23 @@ The model's slip is used only if every check passes; otherwise the whole slip is
 Bold rows were gaps found by this matrix and fixed on Dec 17. The family-line class checks live in
 `datagen/datagen/filters.py`, so the synthetic training data is held to the same rules as serving.
 
+## Assessment: MedGemma's clinical opinion (advisory)
+
+MedGemma gives an opinion on a JSON case built by code from stored findings (each with its source), history and
+the rules result. The talking agent's chat model writes the slip, with the opinion as extra context. Tests:
+`backend/tests/agents/test_clinical.py`, `backend/tests/agents/test_chat_adapter.py`.
+
+| MedGemma reply | Result |
+|---|---|
+| Valid JSON with the three keys | Opinion stored on the assessment; the slip prompt includes it |
+| Not JSON, missing key, wrong type, model error, endpoint not set | No opinion (`clinicalOpinion` absent); the assessment continues |
+| Precaution naming a medicine or giving a dose | That precaution is dropped |
+| Medicine or dose in the condition or reasoning | No opinion |
+| More than 4 precautions, over-long text | Cut to 4 and shortened |
+| **Plays down a referral class** ("common cold", "no pneumonia", "mild", "nothing serious", "viral upper respiratory") on REFER_URGENT, REFER_NOW or REFER_EVAL | **Kept, `consistentWithRules: false`; MO note says the protocol class stands** |
+| Any opinion at all | Class, escalations and family lines unchanged; the opinion only adds context |
+| Chat model (slip writer) error, junk or unsafe slip | Template (same checks as before); the opinion is still shown |
+
 ## Seen on the live endpoint (base MedGemma 2 E4B, Dec 17)
 
 Missed "jhatke aaye the" (convulsions) in Hinglish → now caught by the keyword net. TREAT slip said "आपको तुरंत

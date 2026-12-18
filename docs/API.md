@@ -24,7 +24,7 @@ the rules engine and the training prompts, so serving uses the same prompts as t
 | POST | `/visits/{visitId}/intake/audio` | `{audioBase64}`: 16 kHz mono 16-bit WAV, 0.3–30 s | the intake response plus `transcript`, `heard: true`, `sttProvider`; or `{transcript: "", heard: false}` (nothing heard) or `{transcript: null, heard: false, error: "speech_unavailable"}` (ask again; the visit is unchanged) |
 | POST | `/visits/{visitId}/suggestions/{eventId}` | `{decision: CONFIRMED\|DISMISSED}` | visit (confirmed value copied into findings, source `AGENT_SUGGESTED_CONFIRMED`) |
 | PATCH | `/visits/{visitId}/findings` | `{field, value, source}` e.g. `breathRate`, `dangerSigns.convulsions` | visit |
-| POST | `/visits/{visitId}/assess` | | visit with rules, assessment, outputs, referral, followUp. **400** with `error.missing` (protocol labels such as `danger_signs.convulsions`) until every measurement and sign is answered |
+| POST | `/visits/{visitId}/assess` | | visit with rules, assessment, outputs, referral, followUp. **400** with `error.missing` (protocol labels such as `danger_signs.convulsions`) until every measurement and sign is answered. The slip is written by the talking agent's chat model (`assessment.writerModelId`); `assessment.clinicalOpinion` is MedGemma's advisory opinion or absent (see below) |
 | POST | `/visits/{visitId}/status` | `{status}` | visit |
 | GET | `/board` | `?facilityId=&date=` | referred visits for the MO |
 | POST | `/visits/{visitId}/received` | | visit |
@@ -37,6 +37,11 @@ the rules engine and the training prompts, so serving uses the same prompts as t
 - `display`: `{childName, childNameHi, workerName, workerNameHi, workerTitle, fromFacilityName, toFacilityName}` (keys omitted when unknown), so screens show names instead of ids.
 - `outputs.familyPageUrl` and `outputs.audioUrl`: presigned HTTPS S3 links for the family page and Polly audio, present only when `OUTPUT_BUCKET` is set and the keys exist. Valid for 7 days (the SigV4 maximum) or until `outputs.qrExpiresAt`, whichever is sooner. When the API runs on temporary role credentials (Lambda), S3 stops honouring a link when those credentials expire, so in practice it can be shorter; fetching the visit again returns a fresh link. Locally (no bucket) they are absent.
 
+**Assessment extras** (inside `assessment`, camelCase; absent when null, so old stored visits still load):
+
+- `writerModelId`: the model that wrote the slip (`modelId` carries the same value). `promptVersion` is `inference-v4`.
+- `clinicalOpinion`: `{probableCondition, reasoning, precautions[], consistentWithRules, modelId, latencyMs}`, only when `MEDGEMMA_ENDPOINT` is set and the call succeeded. It is advisory: the class always comes from the rules. `consistentWithRules: false` means the opinion plays down a referral class; the UI shows it as "MedGemma's view (advisory, the protocol decides)" and the MO note says the protocol class stands.
+
 Optimistic-lock conflicts return **409**; missing items **404**; validation **400**; wrong role **403**
 (MO-only: `/board`, `/received`, `/mo-review`).
 
@@ -45,7 +50,8 @@ Optimistic-lock conflicts return **409**; missing items **404**; validation **40
 | Name | Used by | Meaning |
 |---|---|---|
 | `SAANS_STAGE` | all | table prefix `saans-{stage}-` (default `dev`) |
-| `MEDGEMMA_ENDPOINT` | agents | SageMaker endpoint name; unset → fake model (dev only) |
+| `MEDGEMMA_ENDPOINT` | agents | SageMaker endpoint name; set → MedGemma gives the advisory clinical opinion at assess. Unset → no opinion (and the fake model writes the slip when no chat model is configured, dev only) |
+| `CHAT_PROVIDER`, `CHAT_MODEL` | assess, talk | the chat model that writes the slip; unset or `fake` → the MedGemma/fake model writes it instead |
 | `GUARDRAIL_ID`, `GUARDRAIL_VERSION` | assessment | Bedrock Guardrail; unset → skipped |
 | `OUTPUT_BUCKET` | assessment | S3 bucket for Polly audio and the family page |
 | `POLLY_VOICE` | assessment | default `Kajal` (neural, hi-IN) |

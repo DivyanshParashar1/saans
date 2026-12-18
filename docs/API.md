@@ -11,6 +11,7 @@ the rules engine and the training prompts, so serving uses the same prompts as t
 | GET | `/me` | | the signed-in health worker + facility |
 | GET | `/facilities/{facilityId}` | | facility |
 | GET | `/children` | `?phone=` | `[{caregiver, children[]}]` (Find child) |
+| GET | `/caregivers/{caregiverId}` | | caregiver (`name`, `nameHi`, `phone`, `relation`, `place`); any signed-in worker; 404 if missing |
 | POST | `/caregivers` | caregiver fields | caregiver |
 | POST | `/children` | child fields | child |
 | GET | `/children/{childId}` | | child (with historySummary) |
@@ -30,6 +31,11 @@ the rules engine and the training prompts, so serving uses the same prompts as t
 | POST | `/visits/{visitId}/mo-review` | `{diagnosis, disposition, note?}` | visit |
 | GET | `/follow-ups` | `?facilityId=&date=` | visits with open follow-ups due by date |
 | POST | `/visits/{visitId}/follow-up` | `{outcome}` | visit |
+
+**Visit responses** (`GET /visits/{id}`, assess, `/board`, `/follow-ups`, received, mo-review) add two read-only extras that are never stored:
+
+- `display`: `{childName, childNameHi, workerName, workerNameHi, workerTitle, fromFacilityName, toFacilityName}` (keys omitted when unknown), so screens show names instead of ids.
+- `outputs.familyPageUrl` and `outputs.audioUrl`: presigned HTTPS S3 links for the family page and Polly audio, present only when `OUTPUT_BUCKET` is set and the keys exist. Valid for 7 days (the SigV4 maximum) or until `outputs.qrExpiresAt`, whichever is sooner. When the API runs on temporary role credentials (Lambda), S3 stops honouring a link when those credentials expire, so in practice it can be shorter; fetching the visit again returns a fresh link. Locally (no bucket) they are absent.
 
 Optimistic-lock conflicts return **409**; missing items **404**; validation **400**; wrong role **403**
 (MO-only: `/board`, `/received`, `/mo-review`).

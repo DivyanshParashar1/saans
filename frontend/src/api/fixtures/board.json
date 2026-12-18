@@ -1,190 +1,199 @@
 [
- {
-  "schemaVersion": 1,
-  "createdAt": "2026-12-17T18:46:48.964942Z",
-  "updatedAt": "2026-12-17T18:47:05.835539Z",
-  "visitId": "01MA2N84C4Y85GQX9ATFMBMCW2",
-  "childId": "01MA2N7C8X2MWCFBK8K521NR31",
-  "caregiverId": "01MA2N7C8V6VH75E5J709BDD1V",
-  "workerId": "dev-anm-sunita",
-  "facilityId": "01MA2N7C8RQ3QTH2W4TH6F5CPF",
-  "startedAt": "2026-12-17T18:46:48.964964Z",
-  "visitDate": "2026-12-18",
-  "status": "ASSESSED",
-  "ageMonths": 8,
-  "consentId": "01MA2N7C8YGQ8MAWB69RWBRRCQ",
-  "trainingUse": true,
-  "complaint": {
-   "transcript": "char din se khansi hai aur kal raat jhatke aaye the\nचार दिन से खांसी है",
-   "language": "hi"
-  },
-  "intake": {
-   "missingFacts": [],
-   "askedFacts": [
-    "danger_signs.cannot_drink_or_feed",
-    "danger_signs.vomits_everything",
-    "danger_signs.lethargic_or_unconscious"
-   ],
-   "turns": 2,
-   "done": false
-  },
-  "findings": {
-   "breathRate": {
-    "value": 56,
-    "source": "COUNTED",
-    "by": "dev-anm-sunita",
-    "at": "2026-12-17T18:47:05.809684Z"
-   },
-   "spo2": {
-    "value": 93,
-    "source": "DEVICE",
-    "by": "dev-anm-sunita",
-    "at": "2026-12-17T18:47:05.700273Z"
-   },
-   "tempC": {
-    "value": 38.4,
-    "source": "DEVICE",
-    "by": "dev-anm-sunita",
-    "at": "2026-12-17T18:47:05.693067Z"
-   },
-   "weightKg": {
-    "value": 7.4,
-    "source": "DEVICE",
-    "by": "dev-anm-sunita",
-    "at": "2026-12-17T18:47:05.682747Z"
-   },
-   "coughDays": {
-    "value": 4,
-    "source": "AGENT_SUGGESTED_CONFIRMED",
-    "by": "dev-anm-sunita",
-    "at": "2026-12-17T18:46:49.049614Z"
-   },
-   "chestIndrawing": {
-    "value": false,
-    "source": "WORKER_OBSERVED",
-    "by": "dev-anm-sunita",
-    "at": "2026-12-17T18:47:05.716082Z"
-   },
-   "dangerSigns": {
-    "convulsions": {
-     "value": true,
-     "source": "AGENT_SUGGESTED_CONFIRMED",
-     "by": "dev-anm-sunita",
-     "at": "2026-12-17T18:46:49.060957Z"
+  {
+    "schemaVersion": 1,
+    "createdAt": "2026-12-17T18:46:48.964942Z",
+    "updatedAt": "2026-12-17T18:47:05.835539Z",
+    "visitId": "01MA2N84C4Y85GQX9ATFMBMCW2",
+    "childId": "01MA2N7C8X2MWCFBK8K521NR31",
+    "caregiverId": "01MA2N7C8V6VH75E5J709BDD1V",
+    "workerId": "dev-anm-sunita",
+    "facilityId": "01MA2N7C8RQ3QTH2W4TH6F5CPF",
+    "startedAt": "2026-12-17T18:46:48.964964Z",
+    "visitDate": "2026-12-18",
+    "status": "ASSESSED",
+    "ageMonths": 8,
+    "consentId": "01MA2N7C8YGQ8MAWB69RWBRRCQ",
+    "trainingUse": true,
+    "complaint": {
+      "transcript": "char din se khansi hai aur kal raat jhatke aaye the\nचार दिन से खांसी है",
+      "language": "hi"
     },
-    "cannot_drink_or_feed": {
-     "value": false,
-     "source": "CAREGIVER_ANSWER",
-     "by": "dev-anm-sunita",
-     "at": "2026-12-17T18:47:05.724459Z"
+    "intake": {
+      "missingFacts": [],
+      "askedFacts": [
+        "danger_signs.cannot_drink_or_feed",
+        "danger_signs.vomits_everything",
+        "danger_signs.lethargic_or_unconscious"
+      ],
+      "turns": 2,
+      "done": false
     },
-    "vomits_everything": {
-     "value": false,
-     "source": "CAREGIVER_ANSWER",
-     "by": "dev-anm-sunita",
-     "at": "2026-12-17T18:47:05.732772Z"
+    "findings": {
+      "breathRate": {
+        "value": 56,
+        "source": "COUNTED",
+        "by": "dev-anm-sunita",
+        "at": "2026-12-17T18:47:05.809684Z"
+      },
+      "spo2": {
+        "value": 93,
+        "source": "DEVICE",
+        "by": "dev-anm-sunita",
+        "at": "2026-12-17T18:47:05.700273Z"
+      },
+      "tempC": {
+        "value": 38.4,
+        "source": "DEVICE",
+        "by": "dev-anm-sunita",
+        "at": "2026-12-17T18:47:05.693067Z"
+      },
+      "weightKg": {
+        "value": 7.4,
+        "source": "DEVICE",
+        "by": "dev-anm-sunita",
+        "at": "2026-12-17T18:47:05.682747Z"
+      },
+      "coughDays": {
+        "value": 4,
+        "source": "AGENT_SUGGESTED_CONFIRMED",
+        "by": "dev-anm-sunita",
+        "at": "2026-12-17T18:46:49.049614Z"
+      },
+      "chestIndrawing": {
+        "value": false,
+        "source": "WORKER_OBSERVED",
+        "by": "dev-anm-sunita",
+        "at": "2026-12-17T18:47:05.716082Z"
+      },
+      "dangerSigns": {
+        "convulsions": {
+          "value": true,
+          "source": "AGENT_SUGGESTED_CONFIRMED",
+          "by": "dev-anm-sunita",
+          "at": "2026-12-17T18:46:49.060957Z"
+        },
+        "cannot_drink_or_feed": {
+          "value": false,
+          "source": "CAREGIVER_ANSWER",
+          "by": "dev-anm-sunita",
+          "at": "2026-12-17T18:47:05.724459Z"
+        },
+        "vomits_everything": {
+          "value": false,
+          "source": "CAREGIVER_ANSWER",
+          "by": "dev-anm-sunita",
+          "at": "2026-12-17T18:47:05.732772Z"
+        },
+        "lethargic_or_unconscious": {
+          "value": false,
+          "source": "WORKER_OBSERVED",
+          "by": "dev-anm-sunita",
+          "at": "2026-12-17T18:47:05.741502Z"
+        },
+        "stridor_when_calm": {
+          "value": false,
+          "source": "WORKER_OBSERVED",
+          "by": "dev-anm-sunita",
+          "at": "2026-12-17T18:47:05.750648Z"
+        },
+        "severe_malnutrition": {
+          "value": false,
+          "source": "WORKER_OBSERVED",
+          "by": "dev-anm-sunita",
+          "at": "2026-12-17T18:47:05.759884Z"
+        }
+      },
+      "redFlags": {
+        "gasping_or_irregular_breathing": {
+          "value": false,
+          "source": "WORKER_OBSERVED",
+          "by": "dev-anm-sunita",
+          "at": "2026-12-17T18:47:05.769318Z"
+        },
+        "cold_hands_and_feet": {
+          "value": false,
+          "source": "WORKER_OBSERVED",
+          "by": "dev-anm-sunita",
+          "at": "2026-12-17T18:47:05.779371Z"
+        },
+        "altered_sensorium": {
+          "value": false,
+          "source": "WORKER_OBSERVED",
+          "by": "dev-anm-sunita",
+          "at": "2026-12-17T18:47:05.789321Z"
+        },
+        "cyanosis": {
+          "value": false,
+          "source": "WORKER_OBSERVED",
+          "by": "dev-anm-sunita",
+          "at": "2026-12-17T18:47:05.799362Z"
+        }
+      },
+      "infantSigns": {}
     },
-    "lethargic_or_unconscious": {
-     "value": false,
-     "source": "WORKER_OBSERVED",
-     "by": "dev-anm-sunita",
-     "at": "2026-12-17T18:47:05.741502Z"
+    "rules": {
+      "riskClass": "REFER_NOW",
+      "firedRules": [
+        {
+          "order": 3,
+          "id": "R3_DANGER_SIGN",
+          "reasonEn": "General danger sign: convulsions",
+          "reasonHi": "सामान्य खतरे का संकेत: झटके (दौरे)",
+          "source": "ICMR, SAANS"
+        },
+        {
+          "order": 6,
+          "id": "R6_FAST_BREATHING",
+          "reasonEn": "Breathing 56/min is fast for age 8 months (50 or more)",
+          "reasonHi": "8 महीने के बच्चे के लिए साँस 56 प्रति मिनट तेज़ है (50 या अधिक)",
+          "source": "ICMR, SAANS leaflet"
+        }
+      ],
+      "discussWithMo": false,
+      "rulesVersion": "rules-v1"
     },
-    "stridor_when_calm": {
-     "value": false,
-     "source": "WORKER_OBSERVED",
-     "by": "dev-anm-sunita",
-     "at": "2026-12-17T18:47:05.750648Z"
+    "assessment": {
+      "protocolCondition": "Severe pneumonia or very severe disease",
+      "nurseExplanation": "Refer now: Severe pneumonia or very severe disease.\nWhy: General danger sign: convulsions; Breathing 56/min is fast for age 8 months (50 or more).",
+      "moNote": "Refer now. Protocol condition: Severe pneumonia or very severe disease. Findings: age 8 months, weight 7.4 kg, temperature 38.4 C, SpO2 93%, breathing 56/min, cough 4 days, chest indrawing no, danger signs: convulsions, red flags: none. Rules fired: General danger sign: convulsions; Breathing 56/min is fast for age 8 months (50 or more). History: no earlier visits recorded. Flags for the worker: SpO2 93% is close to the 92% cut-off: measure again.",
+      "familyHi": [
+        "आपके बच्चे की साँस की बीमारी गंभीर है।",
+        "इसे अभी अस्पताल ले जाना ज़रूरी है, घर पर इलाज काफ़ी नहीं है।",
+        "देर मत कीजिए, अभी निकलिए और यह पर्ची साथ ले जाइए।",
+        "रास्ते में बच्चे को गोद में सीधा रखिए और गरम रखिए।"
+      ],
+      "careHi": [
+        "अभी निकलिए, सुबह का इंतज़ार बिल्कुल नहीं करें और यह पर्ची साथ ले जाइए।",
+        "बच्चे का सिर और पैर ढककर उसे गरम रखिए।",
+        "अगर बच्चा निगल सकता है तो रास्ते में दूध या घूँट-घूँट पानी दीजिए, ज़बरदस्ती मत कीजिए।",
+        "बच्चे को छाती से लगाकर सीधा पकड़िए ताकि साँस लेना आसान रहे।"
+      ],
+      "escalations": [
+        {
+          "code": "RECHECK_SPO2",
+          "reasonEn": "SpO2 93% is close to the 92% cut-off: measure again"
+        }
+      ],
+      "modelId": "fake-medgemma",
+      "promptVersion": "inference-v2",
+      "fallbackUsed": false,
+      "latencyMs": 2
     },
-    "severe_malnutrition": {
-     "value": false,
-     "source": "WORKER_OBSERVED",
-     "by": "dev-anm-sunita",
-     "at": "2026-12-17T18:47:05.759884Z"
+    "referral": {
+      "toFacilityId": "01MA2N7C8P8NHMBPD1F6F6S1V6",
+      "referredAt": "2026-12-17T18:47:05.835523Z",
+      "status": "SENT"
+    },
+    "version": 22,
+    "referralTo": "01MA2N7C8P8NHMBPD1F6F6S1V6#2026-12-18",
+    "display": {
+      "childName": "Aarav",
+      "childNameHi": "आरव",
+      "workerName": "Sunita",
+      "workerNameHi": "सुनीता",
+      "workerTitle": "SISTER",
+      "fromFacilityName": "Rampur Sub-Centre",
+      "toFacilityName": "Sadar PHC"
     }
-   },
-   "redFlags": {
-    "gasping_or_irregular_breathing": {
-     "value": false,
-     "source": "WORKER_OBSERVED",
-     "by": "dev-anm-sunita",
-     "at": "2026-12-17T18:47:05.769318Z"
-    },
-    "cold_hands_and_feet": {
-     "value": false,
-     "source": "WORKER_OBSERVED",
-     "by": "dev-anm-sunita",
-     "at": "2026-12-17T18:47:05.779371Z"
-    },
-    "altered_sensorium": {
-     "value": false,
-     "source": "WORKER_OBSERVED",
-     "by": "dev-anm-sunita",
-     "at": "2026-12-17T18:47:05.789321Z"
-    },
-    "cyanosis": {
-     "value": false,
-     "source": "WORKER_OBSERVED",
-     "by": "dev-anm-sunita",
-     "at": "2026-12-17T18:47:05.799362Z"
-    }
-   },
-   "infantSigns": {}
-  },
-  "rules": {
-   "riskClass": "REFER_NOW",
-   "firedRules": [
-    {
-     "order": 3,
-     "id": "R3_DANGER_SIGN",
-     "reasonEn": "General danger sign: convulsions",
-     "reasonHi": "सामान्य खतरे का संकेत: झटके (दौरे)",
-     "source": "ICMR, SAANS"
-    },
-    {
-     "order": 6,
-     "id": "R6_FAST_BREATHING",
-     "reasonEn": "Breathing 56/min is fast for age 8 months (50 or more)",
-     "reasonHi": "8 महीने के बच्चे के लिए साँस 56 प्रति मिनट तेज़ है (50 या अधिक)",
-     "source": "ICMR, SAANS leaflet"
-    }
-   ],
-   "discussWithMo": false,
-   "rulesVersion": "rules-v1"
-  },
-  "assessment": {
-   "protocolCondition": "Severe pneumonia or very severe disease",
-   "nurseExplanation": "Refer now: Severe pneumonia or very severe disease.\nWhy: General danger sign: convulsions; Breathing 56/min is fast for age 8 months (50 or more).",
-   "moNote": "Refer now. Protocol condition: Severe pneumonia or very severe disease. Findings: age 8 months, weight 7.4 kg, temperature 38.4 C, SpO2 93%, breathing 56/min, cough 4 days, chest indrawing no, danger signs: convulsions, red flags: none. Rules fired: General danger sign: convulsions; Breathing 56/min is fast for age 8 months (50 or more). History: no earlier visits recorded. Flags for the worker: SpO2 93% is close to the 92% cut-off: measure again.",
-   "familyHi": [
-    "आपके बच्चे की साँस की बीमारी गंभीर है।",
-    "इसे अभी अस्पताल ले जाना ज़रूरी है, घर पर इलाज काफ़ी नहीं है।",
-    "देर मत कीजिए, अभी निकलिए और यह पर्ची साथ ले जाइए।",
-    "रास्ते में बच्चे को गोद में सीधा रखिए और गरम रखिए।"
-   ],
-   "careHi": [
-    "अभी निकलिए, सुबह का इंतज़ार बिल्कुल नहीं करें और यह पर्ची साथ ले जाइए।",
-    "बच्चे का सिर और पैर ढककर उसे गरम रखिए।",
-    "अगर बच्चा निगल सकता है तो रास्ते में दूध या घूँट-घूँट पानी दीजिए, ज़बरदस्ती मत कीजिए।",
-    "बच्चे को छाती से लगाकर सीधा पकड़िए ताकि साँस लेना आसान रहे।"
-   ],
-   "escalations": [
-    {
-     "code": "RECHECK_SPO2",
-     "reasonEn": "SpO2 93% is close to the 92% cut-off: measure again"
-    }
-   ],
-   "modelId": "fake-medgemma",
-   "promptVersion": "inference-v2",
-   "fallbackUsed": false,
-   "latencyMs": 2
-  },
-  "referral": {
-   "toFacilityId": "01MA2N7C8P8NHMBPD1F6F6S1V6",
-   "referredAt": "2026-12-17T18:47:05.835523Z",
-   "status": "SENT"
-  },
-  "version": 22,
-  "referralTo": "01MA2N7C8P8NHMBPD1F6F6S1V6#2026-12-18"
- }
+  }
 ]

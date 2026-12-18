@@ -11,7 +11,7 @@ import type { Visit } from "../../api/types";
 import Slip from "../Slip";
 
 vi.mock("../../api/client", () => ({
-  api: { getVisit: vi.fn(), getChild: vi.fn(), facility: vi.fn() },
+  api: { getVisit: vi.fn(), getChild: vi.fn(), facility: vi.fn(), caregiver: vi.fn() },
   ApiError: class extends Error {},
   getDevWorker: () => null,
   setDevWorker: () => {},
@@ -34,6 +34,7 @@ function renderIt() {
 }
 
 beforeEach(() => {
+  vi.mocked(api.caregiver).mockResolvedValue({ caregiverId: "c1", name: "Kavita", nameHi: "कविता", phone: "+919833333333", relation: "MOTHER" });
   vi.mocked(api.getVisit).mockResolvedValue(visit);
   vi.mocked(api.getChild).mockResolvedValue(children[0].children[0] as never);
   vi.mocked(api.facility).mockImplementation(async (id: string) =>
@@ -51,13 +52,34 @@ test("renders findings, rules, MO note and the referral facility", async () => {
   expect(slip).toHaveTextContent("Protocol condition: Severe pneumonia or very severe disease");
   expect(await screen.findByText(/PHC Rampur/)).toBeInTheDocument();
   expect(slip).toHaveTextContent(/QR code \(not available\)/);
+  expect(slip.querySelector("svg")).toBeNull();
 });
 
-test("shows the family page link when present and prints", async () => {
+test("shows the mother's name and phone, the worker's name and facility names", async () => {
+  vi.mocked(api.getVisit).mockResolvedValue({
+    ...visit,
+    display: { workerName: "Sunita", workerNameHi: "सुनीता", workerTitle: "SISTER", fromFacilityName: "Rampur Sub-Centre", toFacilityName: "Sadar PHC" },
+  });
+  renderIt();
+  const slip = await screen.findByRole("article", { name: "Referral slip" });
+  expect(await screen.findByText(/Kavita \/ कविता/)).toBeInTheDocument();
+  expect(slip).toHaveTextContent("+919833333333");
+  expect(slip).toHaveTextContent("Sister Sunita / सुनीता");
+  expect(slip).toHaveTextContent("Rampur Sub-Centre");
+  expect(slip).toHaveTextContent("Sadar PHC");
+  expect(api.caregiver).toHaveBeenCalledWith(visit.caregiverId);
+});
+
+test("renders a scannable QR svg for the family page link and prints", async () => {
   vi.mocked(api.getVisit).mockResolvedValue({ ...visit, outputs: { familyPageUrl: "https://x/p/abc" } });
   const print = vi.spyOn(window, "print").mockImplementation(() => {});
   renderIt();
-  expect(await screen.findByText("https://x/p/abc")).toBeInTheDocument();
+  const qr = await screen.findByRole("img", { name: "QR code" });
+  expect(qr.tagName.toLowerCase()).toBe("svg");
+  expect(qr).toHaveAttribute("data-qr-url", "https://x/p/abc");
+  expect(qr.querySelector("path")?.getAttribute("d")).toMatch(/^M\d+ \d+h1v1h-1z/);
+  expect(screen.getByText("स्कैन करें: बच्चे की देखभाल की जानकारी और आवाज़")).toBeInTheDocument();
+  expect(screen.getByText("Scan for care instructions and audio")).toBeInTheDocument();
   await userEvent.click(screen.getByRole("button", { name: /पर्ची छापें|Print slip/ }));
   expect(print).toHaveBeenCalled();
 });

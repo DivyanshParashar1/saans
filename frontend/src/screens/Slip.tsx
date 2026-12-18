@@ -2,13 +2,13 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api/client";
-import { useAuth } from "../auth";
-import { ErrorBox, Layout, workerName } from "../components/Layout";
+import { ErrorBox, Layout } from "../components/Layout";
 import { PATHS } from "../App";
 import { useT } from "../i18n";
 import { CLASS_INFO, factLabel } from "../labels";
 import { useVisit } from "../useVisit";
-import type { Facility, Measured } from "../api/types";
+import { SlipQr } from "./parts/SlipQr";
+import type { Caregiver, Facility, Measured, Visit } from "../api/types";
 
 /** Facility names by id, fetched once each; falls back to the id. */
 function useFacilityNames(ids: (string | undefined)[]): Record<string, string> {
@@ -19,6 +19,26 @@ function useFacilityNames(ids: (string | undefined)[]): Record<string, string> {
       api.facility(id).then((f: Facility) => setNames((n) => ({ ...n, [id]: f.name })), () => {});
   }, [key]);
   return names;
+}
+
+/** The mother, fetched once; null until loaded or if the lookup fails (the slip then keeps its blank line). */
+function useCaregiver(id?: string): Caregiver | null {
+  const [c, setC] = useState<Caregiver | null>(null);
+  useEffect(() => {
+    if (id) api.caregiver(id).then(setC, () => {});
+  }, [id]);
+  return c;
+}
+
+const TITLE: Record<string, string> = { SISTER: "Sister / सिस्टर", DR: "Dr / डॉ." };
+
+/** "Sister Sunita / सुनीता" from the visit's display names. */
+function referringWorker(visit: Visit): string {
+  const d = visit.display;
+  if (!d?.workerName) return visit.workerId;
+  const title = d.workerTitle ? (TITLE[d.workerTitle] ?? "") : "";
+  const en = `${title.split(" / ")[0]} ${d.workerName}`.trim();
+  return d.workerNameHi ? `${en} / ${d.workerNameHi}` : en;
 }
 
 const S = {
@@ -87,9 +107,9 @@ const yesNo = (m?: Measured) => (m === undefined ? "—" : m.value ? "Yes / ह�
 
 export default function Slip() {
   const t = useT(S);
-  const { me } = useAuth();
   const { visitId, visit, child, error } = useVisit();
   const facNames = useFacilityNames([visit?.facilityId, visit?.referral?.toFacilityId]);
+  const mother = useCaregiver(visit?.caregiverId);
 
   if (error && !visit)
     return (
@@ -112,11 +132,10 @@ export default function Slip() {
       .map(([k]) => `${factLabel(`${prefix}.${k}`, "en")} / ${factLabel(`${prefix}.${k}`, "hi")}`);
   const signs = [...present(findings.dangerSigns, "danger_signs"), ...present(findings.redFlags, "red_flags"), ...present(findings.infantSigns, "infant_signs")];
 
-  const mine = me?.worker.workerId === visit.workerId;
-  const refWorker = mine && me ? workerName("en", me.worker) : visit.workerId;
-  const fromFac = facNames[visit.facilityId] ?? visit.facilityId;
+  const refWorker = referringWorker(visit);
+  const fromFac = visit.display?.fromFacilityName ?? facNames[visit.facilityId] ?? visit.facilityId;
   const toId = referral?.toFacilityId;
-  const toFac = toId ? (facNames[toId] ?? toId) : undefined;
+  const toFac = toId ? (visit.display?.toFacilityName ?? facNames[toId] ?? toId) : undefined;
   const url = visit.outputs?.familyPageUrl;
   const sex = child ? (SEX[child.sex] ?? child.sex) : "";
 
@@ -157,7 +176,16 @@ export default function Slip() {
         <section style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(min(200px,100%),1fr))", gap: "12px 20px" }}>
           <Field label="Child / बच्चा">{child ? `${child.name}, ${ageText(visit.ageMonths)}, ${sex}` : ageText(visit.ageMonths)}</Field>
           <Field label="Mother / माँ">
-            <span style={{ display: "inline-block", minWidth: 180, borderBottom: "2px solid #1B1B1B", height: 22 }} />
+            {mother ? (
+              <>
+                {mother.name}
+                {mother.nameHi ? ` / ${mother.nameHi}` : ""}
+                <br />
+                <span style={{ fontWeight: 600 }}>{mother.phone}</span>
+              </>
+            ) : (
+              <span style={{ display: "inline-block", minWidth: 180, borderBottom: "2px solid #1B1B1B", height: 22 }} />
+            )}
           </Field>
           <Field label="Referred from / कहाँ से">{`${fromFac} · ${refWorker}`}</Field>
           <Field label="Time of referral / समय">{dateTime(referral?.referredAt ?? visit.startedAt)}</Field>
@@ -211,16 +239,20 @@ export default function Slip() {
               ))}
             </ol>
           </div>
-          <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 6, fontSize: 14, fontWeight: 600, width: 150 }}>
-            <div
-              role="img"
-              aria-label="QR code area"
-              style={{ width: 120, height: 120, border: "2px dashed #1B1B1B", display: "flex", alignItems: "center", justifyContent: "center", textAlign: "center", fontSize: 13 }}
-            >
-              QR code {url ? "(link below)" : "(not available)"}
-            </div>
-            <span>Scan to hear again</span>
-            {url && <span style={{ wordBreak: "break-all", fontSize: 11, fontWeight: 400 }}>{url}</span>}
+          <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 6, fontSize: 14, fontWeight: 600, width: 170, textAlign: "center" }}>
+            {url ? (
+              <SlipQr url={url} />
+            ) : (
+              <div
+                role="img"
+                aria-label="QR code area"
+                style={{ width: 130, height: 130, border: "2px dashed #1B1B1B", display: "flex", alignItems: "center", justifyContent: "center", textAlign: "center", fontSize: 13 }}
+              >
+                QR code (not available)
+              </div>
+            )}
+            <span lang="hi">स्कैन करें: बच्चे की देखभाल की जानकारी और आवाज़</span>
+            <span lang="en" style={{ fontWeight: 400 }}>Scan for care instructions and audio</span>
           </div>
         </section>
 

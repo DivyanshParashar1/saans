@@ -1,7 +1,11 @@
-"""SageMaker handler: AI4Bharat IndicConformer (600M multilingual), Hindi speech to text on CPU.
+"""SageMaker handler: speech to text on CPU. Hindi with AI4Bharat IndicConformer (600M multilingual),
+English with a small Whisper English model (IndicConformer has no English).
 
-Request: ``audio/wav`` body, mono 16-bit PCM (any rate 8-48 kHz; resampled to 16 kHz here).
-Response: ``{"text": "...", "language": "hi", "decoder": "rnnt", "seconds": 3.2, "ms": 840}``.
+Requests:
+- ``application/json``: ``{"language": "en" | "hi", "audioBase64": "<WAV>"}``
+- ``audio/wav`` body: Hindi (kept for older callers)
+Audio: mono 16-bit PCM WAV, any rate 8-48 kHz (resampled to 16 kHz here), at most 30 s.
+Response: ``{"text": "...", "language": "hi", "model": "indicconformer", "seconds": 3.2, "ms": 840}``.
 
 The weights are downloaded from Hugging Face when the endpoint starts. The token is read from Secrets Manager
 (``HF_SECRET_ID``), so it never appears in the endpoint's settings. ``HF_REVISION`` pins the exact commit whose
@@ -30,6 +34,9 @@ DECODER = os.environ.get(
 RATE = 16000
 MAX_SECONDS = 30.0
 CACHE_DIR = os.environ.get("HF_CACHE_DIR", "/tmp/hf")
+# English: a Whisper English-only model (Apache-2.0 / MIT), pinned like the Hindi one. Empty = no English.
+EN_MODEL_ID = os.environ.get("EN_MODEL_ID", "openai/whisper-base.en")
+EN_REVISION = os.environ.get("EN_REVISION") or None
 
 
 def _hf_token() -> str | None:
@@ -73,7 +80,35 @@ def model_fn(model_dir: str):
     log.info("loaded %s@%s in %.1fs", MODEL_ID, REVISION, time.monotonic() - started)
     # Warm up so the first real request is not slow.
     model(torch.zeros(1, RATE, dtype=torch.float32), LANGUAGE, DECODER)
-    return model
+    models = {"hi": model}
+    if EN_MODEL_ID:
+        models["en"] = _load_whisper()
+    return models
+
+
+def _load_whisper():
+    import torch
+    from transformers import WhisperForConditionalGeneration, WhisperProcessor
+
+    started = time.monotonic()
+    proc = WhisperProcessor.from_pretrained(EN_MODEL_ID, revision=EN_REVISION, cache_dir=CACHE_DIR)
+    model = WhisperForConditionalGeneration.from_pretrained(
+        EN_MODEL_ID, revision=EN_REVISION, cache_dir=CACHE_DIR, dtype=torch.float32
+    ).eval()
+    log.info("loaded %s@%s in %.1fs", EN_MODEL_ID, EN_REVISION, time.monotonic() - started)
+    pair = (proc, model)
+    _whisper(pair, np.zeros(RATE, dtype=np.float32))  # warm up
+    return pair
+
+
+def _whisper(pair, pcm: np.ndarray) -> str:
+    import torch
+
+    proc, model = pair
+    feats = proc(pcm, sampling_rate=RATE, return_tensors="pt").input_features
+    with torch.inference_mode():
+        ids = model.generate(feats, max_new_tokens=128)
+    return proc.batch_decode(ids, skip_special_tokens=True)[0]
 
 
 def read_wav(body: bytes) -> tuple[np.ndarray, float]:
@@ -95,6 +130,16 @@ def read_wav(body: bytes) -> tuple[np.ndarray, float]:
 
 
 def input_fn(body, content_type: str):
+    raw = body if isinstance(body, bytes | bytearray) else bytes(body)
+    if content_type.split(";")[0].strip() == "application/json":
+        import base64
+
+        req = json.loads(raw)
+        language = req.get("language", LANGUAGE)
+        if language not in ("hi", "en"):
+            raise ValueError("language must be 'hi' or 'en'")
+        pcm, seconds = read_wav(base64.b64decode(req["audioBase64"], validate=True))
+        return pcm, seconds, language
     if content_type not in (
         "audio/wav",
         "audio/x-wav",
@@ -102,22 +147,29 @@ def input_fn(body, content_type: str):
         "application/octet-stream",
     ):
         raise ValueError(f"unsupported content type {content_type}")
-    return read_wav(body if isinstance(body, bytes | bytearray) else bytes(body))
+    pcm, seconds = read_wav(raw)
+    return pcm, seconds, LANGUAGE
 
 
-def predict_fn(data, model):
+def predict_fn(data, models):
     import torch
 
-    pcm, seconds = data
+    pcm, seconds, language = data
     started = time.monotonic()
-    with torch.inference_mode():
-        text = model(torch.from_numpy(pcm).unsqueeze(0), LANGUAGE, DECODER)
-    if isinstance(text, list | tuple):
-        text = text[0] if text else ""
+    if language == "en":
+        if "en" not in models:
+            raise ValueError("English speech-to-text is not enabled on this endpoint")
+        text, name = _whisper(models["en"], pcm), EN_MODEL_ID.split("/")[-1]
+    else:
+        with torch.inference_mode():
+            text = models["hi"](torch.from_numpy(pcm).unsqueeze(0), language, DECODER)
+        if isinstance(text, list | tuple):
+            text = text[0] if text else ""
+        name = "indicconformer"
     return {
         "text": str(text).strip(),
-        "language": LANGUAGE,
-        "decoder": DECODER,
+        "language": language,
+        "model": name,
         "seconds": round(seconds, 2),
         "ms": int((time.monotonic() - started) * 1000),
     }

@@ -6,8 +6,9 @@ finding or the class on its own. The worker also sees the transcript on screen.
 
 Providers, picked from the environment by ``get_transcriber``:
 
-* ``STT_ENDPOINT`` set: AI4Bharat IndicConformer on a SageMaker endpoint (``infra/stt``).
-* otherwise: ``FakeTranscriber`` for local development and tests.
+* ``STT_URL`` set: the same models on this machine via ``infra/stt/serve_local.py`` (local development).
+* ``STT_ENDPOINT`` set: IndicConformer (Hindi) and Whisper base.en (English) on a SageMaker endpoint.
+* otherwise: ``FakeTranscriber``, a fixed sentence, for tests.
 """
 
 from __future__ import annotations
@@ -114,6 +115,35 @@ class SageMakerTranscriber:
         return Transcript(text.strip(), str(provider), int((time.monotonic() - started) * 1000))
 
 
+class HttpTranscriber:
+    """The same models served on this machine by ``infra/stt/serve_local.py`` (local development)."""
+
+    name = "local"
+
+    def __init__(self, url: str, timeout: float = 30.0) -> None:
+        self.url = url.rstrip("/") + "/transcribe"
+        self.timeout = timeout
+
+    def transcribe(self, wav: bytes, language: str = "hi") -> Transcript:
+        import base64
+        import urllib.request
+
+        if language not in ("hi", "en"):
+            raise ValueError("language must be 'hi' or 'en'")
+        started = time.monotonic()
+        body = json.dumps({"language": language, "audioBase64": base64.b64encode(wav).decode("ascii")})
+        req = urllib.request.Request(
+            self.url, data=body.encode(), headers={"Content-Type": "application/json"}, method="POST"
+        )
+        with urllib.request.urlopen(req, timeout=self.timeout) as r:
+            data = json.loads(r.read())
+        text = data.get("text") if isinstance(data, dict) else None
+        if not isinstance(text, str):
+            raise RuntimeError("speech server returned no text")
+        provider = data.get("model") or self.name
+        return Transcript(text.strip(), str(provider), int((time.monotonic() - started) * 1000))
+
+
 class FakeTranscriber:
     """Deterministic stand-in: returns ``FAKE_STT_TEXT`` (or a fixed Hindi answer)."""
 
@@ -127,6 +157,9 @@ class FakeTranscriber:
 
 
 def get_transcriber() -> Transcriber:
+    url = os.environ.get("STT_URL")
+    if url:
+        return HttpTranscriber(url)
     endpoint = os.environ.get("STT_ENDPOINT")
     if endpoint:
         return SageMakerTranscriber(endpoint)
@@ -137,6 +170,7 @@ __all__ = [
     "AudioError",
     "AudioInfo",
     "FakeTranscriber",
+    "HttpTranscriber",
     "SageMakerTranscriber",
     "Transcriber",
     "Transcript",

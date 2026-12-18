@@ -41,3 +41,29 @@ def test_rejects_unknown_language():
 def test_missing_text_is_an_error():
     with pytest.raises(RuntimeError, match="no text"):
         SageMakerTranscriber("saans-stt", client=Runtime({"oops": 1})).transcribe(b"x", "en")
+
+
+def test_http_transcriber_posts_language_and_audio(monkeypatch):
+    import urllib.request
+
+    from saans.stt import HttpTranscriber, get_transcriber
+
+    sent = {}
+
+    class Resp(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def fake_urlopen(req, timeout):
+        sent["url"], sent["body"] = req.full_url, json.loads(req.data)
+        return Resp(json.dumps({"text": " नमस्ते ", "model": "indicconformer"}).encode())
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    t = HttpTranscriber("http://localhost:8100/").transcribe(b"RIFFx", "hi")
+    assert sent["url"] == "http://localhost:8100/transcribe" and sent["body"]["language"] == "hi"
+    assert (t.text, t.provider) == ("नमस्ते", "indicconformer")
+    monkeypatch.setenv("STT_URL", "http://localhost:8100")
+    assert isinstance(get_transcriber(), HttpTranscriber)

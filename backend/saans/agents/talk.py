@@ -244,6 +244,106 @@ def clear_answer(text: str | None, language: str = "en") -> bool | None:
     return None
 
 
+def leading_answer(text: str | None, language: str = "en") -> bool | None:
+    """Stricter than ``clear_answer``: her words must START with yes or no ("Yes, that's right", "नहीं").
+
+    Used when code settles a read-back by itself, so "she is also not eating" never counts as a no.
+    """
+    said = clear_answer(text, language)
+    if said is None:
+        return None
+    tokens = _TOKEN.findall((text or "").lower())
+    first = tokens[0] if tokens else ""
+    if said and first in _YES_TOKENS:
+        return True
+    if not said and first in _NO_TOKENS - {"not"}:
+        return False
+    return bare_yes_no(text or "")
+
+
+# Words that show which fact a read-back is about (English and Hindi), for settling read-backs in code.
+_FACT_WORDS: dict[str, tuple[str, ...]] = {
+    "danger_signs.cannot_drink_or_feed": (
+        "drink",
+        "feed",
+        "milk",
+        " eat",
+        "पी रही",
+        "पी रहा",
+        "पीती",
+        "पीता",
+        "पीना",
+        "पी पा",
+        "दूध",
+        "खाना",
+        "खा रही",
+        "खा रहा",
+        "खाती",
+        "खाता",
+    ),
+    "danger_signs.vomits_everything": ("vomit", "throw", "उल्टी", "उलटी"),
+    "danger_signs.convulsions": (
+        "fit",
+        "convuls",
+        "seizure",
+        "shak",
+        "jerk",
+        "झटके",
+        "झटका",
+        "दौरा",
+        "दौरे",
+        "ऐंठ",
+    ),
+    "danger_signs.lethargic_or_unconscious": (
+        "sleep",
+        "wake",
+        "drows",
+        "unconscious",
+        "सुस्त",
+        "नींद",
+        "जाग",
+        "बेहोश",
+    ),
+    "danger_signs.stridor_when_calm": ("sound", "noise", "whistl", "stridor", "आवाज", "आवाज़", "सीटी"),
+    "red_flags.cyanosis": ("blue", "lips", "नील", "होंठ"),
+    "red_flags.cold_hands_and_feet": ("cold", "hands", "feet", "ठंड", "हाथ", "पैर"),
+    "red_flags.gasping_or_irregular_breathing": ("gasp", "stop", "irregular", "हाँफ", "रुक", "अटक"),
+    "infant_signs.reduced_movement": ("move", "moving", "हिल", "हरकत"),
+    "infant_signs.abnormal_temperature": ("temperature", "hot", "fever", "बुखार", "गरम", "तापमान"),
+}
+_NUMBER_WORDS = {
+    1: ("one", "एक"), 2: ("two", "दो"), 3: ("three", "तीन"), 4: ("four", "चार"), 5: ("five", "पाँच", "पांच"),
+    6: ("six", "छह"), 7: ("seven", "सात"), 8: ("eight", "आठ"), 9: ("nine", "नौ"), 10: ("ten", "दस"),
+    14: ("fourteen", "two weeks", "चौदह", "दो हफ्ते", "दो हफ़्ते"),
+}  # fmt: skip
+_READBACK_MARK = re.compile(
+    r"(is that|was that|that'?s|is it) (right|correct|true)|right\?|correct\?|सही (है|कहा|हैं|बात)|ना\?|न\?",
+    re.I,
+)
+
+
+def read_back_facts(reply: str | None, pending: dict[str, SuggestionEvent]) -> list[str]:
+    """The waiting facts that Didi's reply reads back, if the reply ends in a read-back question."""
+    if not reply or "?" not in reply:
+        return []
+    question = reply.rsplit("?", 1)[0].split(".")[-1].split("।")[-1] + "?"
+    if not _READBACK_MARK.search(reply.lower()):
+        return []
+    text = question.lower()
+    found = []
+    for fact, s in pending.items():
+        if fact == "cough_days":
+            n = s.value if isinstance(s.value, int) else -1
+            words = (str(n), *_NUMBER_WORDS.get(n, ()))
+            if any(re.search(rf"(?<!\d){re.escape(w)}(?!\d)", text) for w in words) and (
+                "cough" in text or "खांसी" in text or "खाँसी" in text or "day" in text or "दिन" in text
+            ):
+                found.append(fact)
+        elif any(w in text for w in _FACT_WORDS.get(fact, ())):
+            found.append(fact)
+    return found
+
+
 # ---------------------------------------------------------------------------------------------- the prompt
 
 LANGUAGE_NAMES = {"en": "English", "hi": "Hindi, written in Devanagari script"}
@@ -264,8 +364,9 @@ say kindly that the health worker will decide, then carry on with your question.
 - Never ask for things the nurse measures (breathing rate, oxygen, temperature, weight, chest movement).
 - Start with an open question about what is troubling the child. Then follow what she tells you, and cover \
 the facts still unknown below. Do not repeat a question she has already answered.
-- When she tells you something that matches an unknown fact, call note_finding with her own words as the \
-quote, then read it back in your reply ("So the cough started four days ago, is that right?") and wait.
+- When she tells you something that matches an unknown fact, call note_finding IN THAT SAME RESPONSE, with \
+her own words as the quote, then read it back in your reply ("So the cough started four days ago, is that \
+right?") and wait. Never read a fact back without noting it first.
 - Only on her NEXT message, if she clearly says yes or no to that read-back, call confirm_finding. Never \
 confirm in the same turn you noted it. If her answer is unclear, ask the read-back again.
 - Never treat silence or "I don't know" as a no. Leave that fact unknown.
@@ -472,7 +573,17 @@ class _Turn:
             return {"ok": False, "error": f"{fact} must be true or false"}
         if not isinstance(quote, str) or not quote.strip():
             return {"ok": False, "error": "quote must be the mother's own words"}
-        if old := self.earlier.pop(fact, None):
+        old = self.earlier.get(fact)
+        if old is not None and old.value == value:
+            # Already waiting for her yes/no from an earlier turn: keep that note, so a confirm can follow.
+            return {
+                "ok": True,
+                "status": "PENDING",
+                "next": "This was already read back to her earlier. If her words now are a clear yes or no, "
+                "call confirm_finding for it.",
+            }
+        if old is not None:
+            self.earlier.pop(fact)
             self.decisions.append((old.event_id, SuggestionStatus.DISMISSED))  # she changed her answer
         self.noted[fact] = SuggestionEvent(
             visit_id=self.visit.visit_id,
@@ -518,6 +629,28 @@ class _Turn:
         self.earlier.pop(fact)
         self.decided += 1
         return {"ok": True, "status": suggestion.status.value}
+
+    def decide_readback(self, facts: list[str], said: bool) -> list[str]:
+        """Settle facts Didi read back in her last reply from the mother's clear yes / no, in code.
+
+        Models do not always call confirm_finding; a clear answer to the read-back must still count.
+        """
+        done = []
+        for fact in facts:
+            s = self.earlier.pop(fact, None)
+            if s is None:
+                continue
+            if said:
+                self.apply_finding(fact, s.value)
+                s.status = SuggestionStatus.CONFIRMED
+            else:
+                s.status = SuggestionStatus.DISMISSED
+            s.decided_by = DECIDED_BY
+            s.decided_at = utcnow()
+            self.decisions.append((s.event_id, s.status))
+            self.decided += 1
+            done.append(fact)
+        return done
 
     def _finish(self, args: dict) -> dict:
         unknown = self.unknown()
@@ -631,6 +764,14 @@ def run_talk_turn(
 
     pending = {s.label: s for s in suggestions if s.status == SuggestionStatus.SUGGESTED}
     state = _Turn(visit, text, lang, mother_turn, pending, apply_finding)
+    # Settle a read-back in code: the waiting facts Didi's last reply read back are confirmed by her clear
+    # yes; a clear no dismisses a single one (several: the model sorts out which was wrong).
+    if text is not None and turns and turns[-1].speaker == Speaker.AGENT:
+        last = turns[-1]
+        read_back = read_back_facts(last.text_en if lang == "en" else last.text_hi, pending)
+        said = leading_answer(text, lang)
+        if read_back and (said is True or (said is False and len(read_back) == 1)):
+            state.decide_readback(read_back, said)
     confirmed = {
         s.label: s.value for s in sorted(suggestions, key=lambda s: s.event_id)
         if s.status == SuggestionStatus.CONFIRMED

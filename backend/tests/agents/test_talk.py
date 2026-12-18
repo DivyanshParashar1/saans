@@ -188,7 +188,8 @@ def test_model_cannot_confirm_the_opposite_of_what_she_said(convo):
         FakeTurn("", [call("confirm_finding", fact=CONVULSIONS, confirmed=True)]),
         FakeTurn("Alright, so no fits?"),
     )
-    assert suggestions(convo)[0].status == SuggestionStatus.SUGGESTED and convo.applied == []
+    # Her "no" dismisses the read-back; the model's confirmed=True never becomes a finding.
+    assert suggestions(convo)[0].status == SuggestionStatus.DISMISSED and convo.applied == []
 
 
 def test_confirm_without_a_pending_note_is_rejected(convo):
@@ -251,6 +252,99 @@ def test_renoting_a_fact_replaces_the_old_pending_note(convo):
     old, new = suggestions(convo)
     assert old.status == SuggestionStatus.DISMISSED and new.status == SuggestionStatus.SUGGESTED
     assert [u["value"] for u in res.understood] == [False]  # only the latest per fact
+
+
+def test_renoting_the_same_value_keeps_the_earlier_note_so_yes_confirms(convo):
+    """A model that notes again when she says yes (instead of only confirming) must not loop forever."""
+    noted_convo(convo)
+    convo.say(
+        "yes",
+        FakeTurn(
+            "",
+            [
+                call("note_finding", fact=CONVULSIONS, value=True, quote="yes"),
+                call("confirm_finding", fact=CONVULSIONS, confirmed=True),
+            ],
+        ),
+        FakeTurn("Thank you. Is she drinking well?"),
+    )
+    (only,) = suggestions(convo)
+    assert only.status == SuggestionStatus.CONFIRMED
+    assert convo.applied == [(CONVULSIONS, True)]
+
+
+def test_clear_yes_to_the_read_back_confirms_in_code_without_a_tool_call(convo):
+    convo.say(None, FakeTurn("Hello."))
+    convo.say(
+        "cough for four days and fits last night",
+        FakeTurn(
+            "",
+            [
+                call("note_finding", fact="cough_days", value=4, quote="four days"),
+                call("note_finding", fact=CONVULSIONS, value=True, quote="fits last night"),
+            ],
+        ),
+        FakeTurn("So four days of cough and fits last night, is that right?"),
+    )
+    convo.say("Yes, that's right.", FakeTurn("Thank you. Is she drinking well?"))  # model calls no tool
+    assert sorted(convo.applied) == sorted([("cough_days", 4), (CONVULSIONS, True)])
+    assert {s.status for s in suggestions(convo)} == {SuggestionStatus.CONFIRMED}
+
+
+def test_clear_no_dismisses_a_single_read_back_in_code(convo):
+    noted_convo(convo)
+    convo.say("no", FakeTurn("Sorry, I misunderstood. Did he have any fits?"))
+    assert suggestions(convo)[0].status == SuggestionStatus.DISMISSED and convo.applied == []
+
+
+def test_no_with_two_read_backs_is_left_to_the_model(convo):
+    convo.say(None, FakeTurn("Hello."))
+    convo.say(
+        "cough for four days and fits",
+        FakeTurn(
+            "",
+            [
+                call("note_finding", fact="cough_days", value=4, quote="four days"),
+                call("note_finding", fact=CONVULSIONS, value=True, quote="fits"),
+            ],
+        ),
+        FakeTurn("So four days of cough and fits, is that right?"),
+    )
+    convo.say("no", FakeTurn("Which part did I get wrong?"))
+    assert {s.status for s in suggestions(convo)} == {SuggestionStatus.SUGGESTED} and convo.applied == []
+
+
+def test_yes_to_a_later_question_does_not_confirm_an_older_note(convo):
+    noted_convo(convo)
+    convo.say("she is also not eating", FakeTurn("I see. Is she drinking at all?"))  # no clear answer
+    convo.say("yes", FakeTurn("Good. Any vomiting?"))  # yes to the drinking question, not the fits
+    assert suggestions(convo)[0].status == SuggestionStatus.SUGGESTED and convo.applied == []
+
+
+def test_yes_confirms_an_older_note_when_didi_reads_it_back_again(convo):
+    noted_convo(convo)
+    convo.say("she is also not eating", FakeTurn("I see. So he had fits last night, is that right?"))
+    convo.say("haan ji", FakeTurn("Thank you. Is he drinking?"))
+    assert suggestions(convo)[0].status == SuggestionStatus.CONFIRMED
+    assert convo.applied == [(CONVULSIONS, True)]
+
+
+def test_read_back_detection_matches_facts_by_their_words():
+    from types import SimpleNamespace as S
+
+    from saans.agents.talk import read_back_facts
+
+    p = {
+        "cough_days": S(value=4),
+        CONVULSIONS: S(value=True),
+        "danger_signs.cannot_drink_or_feed": S(value=False),
+    }
+    assert read_back_facts("खांसी चार दिन से है, सही कहा आपने?", p) == ["cough_days"]
+    assert read_back_facts("तो कल रात झटके आए थे, सही है?", p) == [CONVULSIONS]
+    assert (
+        read_back_facts("Is the child unable to drink or eat anything?", p) == []
+    )  # a question, not a read-back
+    assert read_back_facts("So she is breathing fast, is that right?", p) == []
 
 
 # ---------------------------------------------------------------------------- 3. finish and limits

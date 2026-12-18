@@ -155,6 +155,17 @@ class GuardrailResult(Model):
     blocked: list[str] = Field(default_factory=list)
 
 
+class ClinicalOpinion(Model):
+    """MedGemma's advisory opinion. It never changes the class; ``consistent_with_rules`` flags a mismatch."""
+
+    probable_condition: str
+    reasoning: str
+    precautions: list[str] = Field(default_factory=list)
+    consistent_with_rules: bool = True
+    model_id: str
+    latency_ms: int | None = None
+
+
 class Assessment(Model):
     protocol_condition: str
     nurse_explanation: str
@@ -167,6 +178,8 @@ class Assessment(Model):
     guardrail: GuardrailResult | None = None
     fallback_used: bool = False  # True when the template text was used instead of the model's
     latency_ms: int | None = None
+    clinical_opinion: ClinicalOpinion | None = None
+    writer_model_id: str | None = None  # the model that wrote the slip (``model_id`` is kept for old readers)
 
 
 class Outputs(Model):

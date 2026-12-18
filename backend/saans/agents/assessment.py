@@ -17,16 +17,24 @@ from typing import Any
 from datagen.classinfo import CLASS_LABEL_EN, PROTOCOL_CONDITION_EN
 from datagen.config import FilterCfg
 from datagen.filters import care_problems, slip_reasons
-from datagen.prompts.inference import INFERENCE_PROMPT_VERSION, build_slip_messages
+from datagen.prompts.inference import SLIP_WITH_OPINION_PROMPT_VERSION, build_slip_messages_with_opinion
 from datagen.util import extract_json
 from rules import Findings, RulesResult, apply_history_caution, classify, fast_breathing_threshold
 from saans.agents import AssessmentResult
 from saans.agents import slip_templates as tpl
+from saans.agents.clinical import MO_NOTE_DIFFERS, build_case, clinical_opinion
 from saans.llm import ModelClient
 from saans.models.enums import Escalation, RiskClass
 from saans.models.events import SuggestionEvent
 from saans.models.people import Child
-from saans.models.visit import Assessment, EscalationFlag, GuardrailResult, RulesSnapshot, Visit
+from saans.models.visit import (
+    Assessment,
+    ClinicalOpinion,
+    EscalationFlag,
+    GuardrailResult,
+    RulesSnapshot,
+    Visit,
+)
 
 log = logging.getLogger(__name__)
 
@@ -173,11 +181,21 @@ def validate_slip(slip: dict[str, Any], cls: str, rules: RulesResult, age_months
 
 
 def _model_slip(
-    model: ModelClient, findings: Findings, rules: RulesResult, history: list[str], age_months: int
+    model: ModelClient,
+    findings: Findings,
+    rules: RulesResult,
+    history: list[str],
+    age_months: int,
+    opinion: ClinicalOpinion | None = None,
 ) -> tuple[dict[str, Any] | None, str | None]:
     """The model's slip if it passes every check, else (None, reason)."""
     try:
-        system, rest = _split(build_slip_messages(findings, rules, history))
+        advice = (
+            opinion.model_dump(include={"probable_condition", "reasoning", "precautions"})
+            if opinion
+            else None
+        )
+        system, rest = _split(build_slip_messages_with_opinion(findings, rules, history, advice))
         raw = model.generate(system, rest, max_tokens=SLIP_MAX_TOKENS, temperature=0.0)
     except Exception as e:
         log.warning("slip generation failed", exc_info=True)
@@ -244,9 +262,19 @@ def _with_flags(note: str, escalations: list[EscalationFlag]) -> str:
 
 
 def run_assessment(
-    visit: Visit, child: Child, model: ModelClient, *, guardrail=None, speech=None, events: list | None = None
+    visit: Visit,
+    child: Child,
+    model: ModelClient,
+    *,
+    clinical: ModelClient | None = None,
+    guardrail=None,
+    speech=None,
+    events: list | None = None,
 ) -> AssessmentResult:
     """Assess the visit. Raises ValueError if required findings are missing.
+
+    Order: rules (the class) -> MedGemma's advisory opinion (``clinical``, optional) -> ``model`` writes the slip
+    (the talking agent in production) -> the usual checks and fallbacks. The opinion never changes the class.
 
     ``events`` (optional) are the visit's events, used to spot a dismissed chip that contradicts a finding.
     """
@@ -260,10 +288,15 @@ def run_assessment(
 
     fallback = False
     slip: dict[str, Any] | None = None
+    opinion: ClinicalOpinion | None = None
     if rules.cls == RiskClass.OUT_OF_SCOPE:
         fallback = True  # no slip is written for children outside the age range
     else:
-        slip, why = _model_slip(model, findings, rules, history, visit.age_months)
+        if clinical is not None:
+            opinion = clinical_opinion(clinical, build_case(visit, child, rules))
+            if opinion is None:
+                warnings.append("clinical opinion unavailable")
+        slip, why = _model_slip(model, findings, rules, history, visit.age_months, opinion)
         if slip is None:
             warnings.append(f"template text used: {why}")
             fallback = True
@@ -291,6 +324,10 @@ def run_assessment(
             warnings.append("guardrail unavailable: template text used")
             slip, fallback = template, True
 
+    if opinion is not None and not opinion.consistent_with_rules:
+        warnings.append("clinical opinion differs from the protocol class")
+        slip = {**slip, "mo_note": f"{slip['mo_note']} {MO_NOTE_DIFFERS}"}
+
     outputs = None
     if speech is not None and rules.cls != RiskClass.OUT_OF_SCOPE:
         try:
@@ -307,7 +344,9 @@ def run_assessment(
         care_hi=[str(x) for x in slip["care_hi"]],
         escalations=escalations,
         model_id=model.model_id,
-        prompt_version=INFERENCE_PROMPT_VERSION,
+        prompt_version=SLIP_WITH_OPINION_PROMPT_VERSION,
+        clinical_opinion=opinion,
+        writer_model_id=model.model_id,
         guardrail=guard,
         fallback_used=fallback,
         latency_ms=int((time.perf_counter() - started) * 1000),

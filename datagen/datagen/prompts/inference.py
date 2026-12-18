@@ -96,3 +96,40 @@ def build_slip_messages(
         f"<facts>\n{facts}\n</facts>\nReturn the JSON."
     )
     return [{"role": "system", "content": SLIP_SYSTEM}, {"role": "user", "content": user}]
+
+
+# ---- v4: the slip writer also sees MedGemma's advisory clinical opinion -----------------------------------
+
+SLIP_WITH_OPINION_PROMPT_VERSION = "inference-v4"
+
+OPINION_INSTRUCTION = (
+    "The protocol class is final. Use the opinion only to explain; never contradict the class; "
+    "never mention medicines."
+)
+
+
+def render_opinion(opinion: dict[str, Any]) -> str:
+    """The clinical opinion block: only the three advisory fields, as JSON."""
+    keep = {
+        "probable_condition": opinion.get("probable_condition", ""),
+        "reasoning": opinion.get("reasoning", ""),
+        "precautions": list(opinion.get("precautions") or []),
+    }
+    return json.dumps(keep, ensure_ascii=False, indent=1, sort_keys=True)
+
+
+def build_slip_messages_with_opinion(
+    findings: Findings | dict[str, Any],
+    rules_result: RulesResult,
+    history: Iterable[str],
+    clinical_opinion: dict[str, Any] | None = None,
+) -> list[dict[str, str]]:
+    """Like ``build_slip_messages`` plus the advisory clinical opinion (omitted when there is none)."""
+    messages = build_slip_messages(findings, rules_result, history)
+    if clinical_opinion:
+        messages[1]["content"] = messages[1]["content"].replace(
+            "Return the JSON.",
+            f"<clinical_opinion>\n{render_opinion(clinical_opinion)}\n</clinical_opinion>\n"
+            f"{OPINION_INSTRUCTION}\nReturn the JSON.",
+        )
+    return messages

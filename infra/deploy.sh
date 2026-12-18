@@ -9,6 +9,10 @@ export AWS_PROFILE=${AWS_PROFILE:-saans} AWS_DEFAULT_REGION=ap-southeast-2
 PY312=$(uv python find 3.12)
 export PATH="$(dirname "$PY312"):$PATH"
 sam() { uvx --from aws-sam-cli sam "$@"; }
+# Talking-agent model from backend/.env (the key itself is never passed; the API reads it from Secrets Manager)
+envval() { [ -f ../backend/.env ] && sed -n "s/^$1=//p" ../backend/.env | tail -1 | tr -d "\"' "; }
+CHAT_PROVIDER=$(envval CHAT_PROVIDER); CHAT_PROVIDER=${CHAT_PROVIDER:-fake}
+CHAT_MODEL=$(envval CHAT_MODEL); CHAT_MODEL=${CHAT_MODEL:-claude-haiku-4.5}
 out() { aws cloudformation describe-stacks --stack-name "$1" --query "Stacks[0].Outputs[?OutputKey=='$2'].OutputValue" --output text; }
 
 aws cloudformation deploy --stack-name "saans-$STAGE-guardrail" --template-file guardrail.yaml \
@@ -23,4 +27,6 @@ sam deploy --stack-name "saans-$STAGE-api" --resolve-s3 --capabilities CAPABILIT
   VisitEventsStreamArn="$(out "saans-$STAGE-data" VisitEventsStreamArn)" \
   GuardrailId="$(out "saans-$STAGE-guardrail" GuardrailId)" \
   GuardrailVersion="$(out "saans-$STAGE-guardrail" GuardrailVersion)" \
-  WebOrigin="$WEB_ORIGIN"
+  WebOrigin="$WEB_ORIGIN" \
+  ChatProvider="$CHAT_PROVIDER" \
+  ChatModel="$CHAT_MODEL"

@@ -23,6 +23,19 @@ Parameters:
     Type: String
     Default: saans-stt
     Description: IndicConformer speech-to-text endpoint (infra/stt)
+  ChatProvider:
+    Type: String
+    Default: fake
+    AllowedValues: [openrouter, bedrock, fake]
+    Description: Talking agent's chat provider (set from backend/.env by infra/deploy.sh)
+  ChatModel:
+    Type: String
+    Default: claude-haiku-4.5
+    Description: Alias from saans.chat.config.MODELS, or a raw provider model id
+  OpenrouterSecretId:
+    Type: String
+    Default: saans/openrouter-key
+    Description: Secrets Manager secret holding the OpenRouter API key
   WebOrigin:
     Type: String
     Default: "http://localhost:5173"
@@ -74,6 +87,9 @@ Resources:
           SAANS_STAGE: !Ref Stage
           MEDGEMMA_ENDPOINT: !Ref MedgemmaEndpointName
           STT_ENDPOINT: !Ref SttEndpointName
+          CHAT_PROVIDER: !Ref ChatProvider
+          CHAT_MODEL: !Ref ChatModel
+          OPENROUTER_SECRET_ID: !Ref OpenrouterSecretId
           GUARDRAIL_ID: !Ref GuardrailId
           GUARDRAIL_VERSION: !Ref GuardrailVersion
           OUTPUT_BUCKET: !Ref OutputsBucket
@@ -136,6 +152,16 @@ Resources:
               Effect: Allow
               Action: polly:SynthesizeSpeech
               Resource: "*"
+            - Sid: ChatModel
+              Effect: Allow
+              Action: [bedrock:InvokeModel, bedrock:InvokeModelWithResponseStream]
+              Resource:
+                - !Sub "arn:${AWS::Partition}:bedrock:*::foundation-model/*"
+                - !Sub "arn:${AWS::Partition}:bedrock:*:${AWS::AccountId}:inference-profile/*"
+            - Sid: ChatKey
+              Effect: Allow
+              Action: secretsmanager:GetSecretValue
+              Resource: !Sub "arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:${OpenrouterSecretId}-*"
             - Sid: Guardrail
               Effect: Allow
               Action: bedrock:ApplyGuardrail

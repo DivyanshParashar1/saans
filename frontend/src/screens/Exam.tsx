@@ -80,7 +80,7 @@ export default function Exam() {
   }
 
   const name = childName(child, lang);
-  const goBack = idx === 0 ? PATHS.speak(visitId) : PATHS.exam(visitId, STEPS[idx - 1]);
+  const goBack = idx === 0 ? PATHS.talk(visitId) : PATHS.exam(visitId, STEPS[idx - 1]);
   const goNext = idx === STEPS.length - 1 ? PATHS.review(visitId) : PATHS.exam(visitId, STEPS[idx + 1]);
   const pct = Math.round(((idx + 1) / STEPS.length) * 100);
   const stepText = fmt(t.step, { n: idx + 1, total: STEPS.length });

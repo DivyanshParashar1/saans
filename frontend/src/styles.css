@@ -43,3 +43,15 @@ button{font-family:inherit}
 .navrow{display:flex;flex-wrap:wrap;gap:16px;justify-content:space-between;margin-top:auto;padding-top:8px}
 .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);border:0}
 @media (max-width:700px){.topbar,.content{padding-left:16px;padding-right:16px}h1{font-size:34px!important}}
+
+/* Talk to Didi */
+.talk-circle{position:relative;width:200px;height:200px;border-radius:50%;display:flex;align-items:center;justify-content:center;text-align:center;background:#D6EFEC;color:#0B4F4F;border:6px solid #0F6B6B;box-sizing:border-box}
+.talk-circle .talk-ring{position:absolute;inset:-6px;border-radius:50%;border:4px solid currentColor;opacity:0}
+.talk-circle.listening .talk-ring{animation:talkpulse 1.8s ease-out infinite}
+.talk-circle.thinking{background:#FFE7C2;color:#7A3704;border-color:#D99A2B;animation:talkbreathe 1.2s ease-in-out infinite}
+.talk-circle.speaking{background:#0F6B6B;color:#fff;animation:talkbreathe .7s ease-in-out infinite}
+.talk-circle.speaking .talk-ring{animation:talkpulse 1s ease-out infinite}
+.talk-circle.paused,.talk-circle.idle{background:#E7DCC8;color:#5C4B38;border-color:#B8A57E}
+@keyframes talkpulse{0%{transform:scale(1);opacity:.6}100%{transform:scale(1.35);opacity:0}}
+@keyframes talkbreathe{0%,100%{transform:scale(1)}50%{transform:scale(1.06)}}
+@media (prefers-reduced-motion:reduce){.talk-circle,.talk-circle .talk-ring{animation:none!important}}

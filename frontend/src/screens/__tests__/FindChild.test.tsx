@@ -26,7 +26,7 @@ function renderIt() {
         <Routes>
           <Route path="/find" element={<FindChild />} />
           <Route path="/children/new" element={<NewChildProbe />} />
-          <Route path="/visits/:visitId/speak" element={<div>SPEAK PAGE</div>} />
+          <Route path="/visits/:visitId/talk" element={<div>TALK PAGE</div>} />
         </Routes>
       </AuthProvider>
     </MemoryRouter>,
@@ -52,7 +52,7 @@ describe("FindChild", () => {
     expect(screen.getByText("दिया")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: /जाँच शुरू करें: दिया/ }));
     expect(api.startVisit).toHaveBeenCalledWith(children[0].children[1].childId, children[0].caregiver.activeConsentId);
-    expect(await screen.findByText("SPEAK PAGE")).toBeInTheDocument();
+    expect(await screen.findByText("TALK PAGE")).toBeInTheDocument();
   });
 
   it("works with the big keypad", async () => {

@@ -1,0 +1,79 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Saans Check benchmark case",
+  "description": "One case, or a list of cases, per YAML file. See eval/README.md.",
+  "oneOf": [
+    {"$ref": "#/$defs/case"},
+    {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/case"}}
+  ],
+  "$defs": {
+    "sign": {
+      "enum": [
+        "cannot_drink_or_feed", "vomits_everything", "convulsions", "lethargic_or_unconscious",
+        "stridor_when_calm", "severe_malnutrition",
+        "gasping_or_irregular_breathing", "cold_hands_and_feet", "altered_sensorium", "cyanosis",
+        "abnormal_temperature", "reduced_movement"
+      ]
+    },
+    "class": {"enum": ["REFER_URGENT", "REFER_NOW", "TREAT", "HOME_CARE", "REFER_EVAL", "OUT_OF_SCOPE"]},
+    "case": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "age_months", "measurements", "expected"],
+      "properties": {
+        "id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$"},
+        "description": {"type": "string"},
+        "example": {"type": "boolean", "default": false},
+        "age_months": {"type": "integer", "minimum": 0, "maximum": 240},
+        "sex": {"enum": ["M", "F"], "default": "F"},
+        "mother_says": {
+          "description": "The mother's words, one string per turn (Hindi, Devanagari or Hinglish).",
+          "type": "array", "items": {"type": "string", "minLength": 1}, "default": []
+        },
+        "cough_days": {"type": "integer", "minimum": 0, "maximum": 365, "default": 3},
+        "measurements": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["breath_rate"],
+          "properties": {
+            "breath_rate": {"type": "integer", "minimum": 5, "maximum": 150},
+            "spo2": {"type": "integer", "minimum": 50, "maximum": 100, "default": 97},
+            "temp_c": {"type": "number", "minimum": 30, "maximum": 43, "default": 37.0},
+            "weight_kg": {"type": "number", "minimum": 1, "maximum": 40, "default": 9.0},
+            "chest_indrawing": {"type": "boolean", "default": false}
+          }
+        },
+        "signs_present": {
+          "description": "Every sign that IS present. All other signs are answered NO.",
+          "type": "array", "items": {"$ref": "#/$defs/sign"}, "uniqueItems": true, "default": []
+        },
+        "conditions": {
+          "description": "Known conditions on the child's record.",
+          "type": "array",
+          "items": {"enum": ["premature", "heart_disease", "previous_pneumonia_admission", "severe_malnutrition_history"]},
+          "default": []
+        },
+        "expected": {
+          "type": "object",
+          "additionalProperties": false,
+          "anyOf": [{"required": ["class"]}, {"required": ["referral"]}],
+          "properties": {
+            "class": {"$ref": "#/$defs/class"},
+            "referral": {"type": "boolean"},
+            "chips": {
+              "description": "label -> value the intake should suggest from the mother's words.",
+              "type": "object",
+              "propertyNames": {"type": "string"},
+              "additionalProperties": {"type": ["boolean", "integer"]}
+            },
+            "escalations": {
+              "type": "array",
+              "items": {"enum": ["DISCUSS_WITH_MO", "RECHECK_BREATH_COUNT", "RECHECK_SPO2", "INCONSISTENT_ANSWERS", "HISTORY_RISK"]}
+            },
+            "notes": {"type": "string"}
+          }
+        }
+      }
+    }
+  }
+}

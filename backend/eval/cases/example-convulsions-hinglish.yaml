@@ -1,0 +1,15 @@
+# EXAMPLE ONLY: exercises the harness. Not part of the real evaluation set.
+id: example-convulsions-hinglish
+example: true
+description: Mother says the child had fits (Hinglish); danger sign, so REFER_NOW.
+age_months: 14
+sex: M
+mother_says:
+  - "Bachche ko kal raat jhatke aaye the, khansi 3 din se hai"
+cough_days: 3
+measurements: {breath_rate: 38, spo2: 97, temp_c: 37.8, weight_kg: 10.0}
+signs_present: [convulsions]
+expected:
+  class: REFER_NOW
+  chips: {convulsions: true, cough_days: 3}
+  notes: Any danger sign sends the child to refer-now.

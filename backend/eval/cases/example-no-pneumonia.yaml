@@ -1,0 +1,13 @@
+# EXAMPLE ONLY: exercises the harness. Not part of the real evaluation set.
+id: example-no-pneumonia
+example: true
+description: Mild cough for 2 days, normal breathing, no signs, so HOME_CARE.
+age_months: 30
+sex: F
+mother_says:
+  - "do din se halki khansi hai"
+cough_days: 2
+measurements: {breath_rate: 28, spo2: 98, weight_kg: 12.0}
+expected:
+  class: HOME_CARE
+  chips: {cough_days: 2}

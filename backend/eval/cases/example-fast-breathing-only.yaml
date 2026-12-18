@@ -1,0 +1,13 @@
+# EXAMPLE ONLY: exercises the harness. Not part of the real evaluation set.
+id: example-fast-breathing-only
+example: true
+description: 10-month-old, breathing 56/min (threshold 50), no danger signs, so TREAT.
+age_months: 10
+sex: F
+mother_says:
+  - "Teen din se khansi hai aur saans tez chal rahi hai"
+cough_days: 3
+measurements: {breath_rate: 56, spo2: 96, temp_c: 37.4, weight_kg: 8.5}
+expected:
+  class: TREAT
+  chips: {cough_days: 3}

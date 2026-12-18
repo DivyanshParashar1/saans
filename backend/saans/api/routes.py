@@ -248,6 +248,141 @@ def intake_audio(req):
     return out
 
 
+class _NoChat:
+    """Stands in when the chat model cannot even be configured: every call fails, so Didi uses the question bank."""
+
+    provider = "none"
+    model_id = "unavailable"
+
+    def stream(self, *args, **kwargs):
+        from saans.chat import ChatError
+
+        raise ChatError("chat model is not configured")
+
+
+def talk(req):
+    """One turn of the talking agent: typed or spoken words in, Didi's reply (text and voice) out."""
+    import base64
+    import binascii
+
+    from saans.agents.talk import DECIDED_BY, LANGUAGES, run_talk_turn
+    from saans.chat.config import get_chat_client
+    from saans.models.enums import Speaker
+    from saans.models.events import TurnEvent
+    from saans.outputs.speech import reply_audio
+    from saans.stt import AudioError, check_wav, get_transcriber
+
+    started = time.monotonic()
+    visit = _intake_visit(req)
+    body = req.body if req.body is not None else {}
+    if not isinstance(body, dict):
+        raise bad_request("a JSON object body is required")
+    text = body.get("text")
+    if text is not None and (not isinstance(text, str) or not text.strip()):
+        raise bad_request("text must be a non-empty string")
+    language = body.get("language")
+    if language is not None and language not in LANGUAGES:
+        raise bad_request("language must be en or hi")
+    interrupted = body.get("interrupted")
+    if interrupted is not None:
+        played = interrupted.get("playedChars") if isinstance(interrupted, dict) else None
+        if not (
+            isinstance(interrupted, dict)
+            and isinstance(interrupted.get("eventId"), str)
+            and isinstance(played, int)
+            and not isinstance(played, bool)
+            and played >= 0
+        ):
+            raise bad_request("interrupted must be {eventId, playedChars}")
+    raw = body.get("audioBase64")
+    wav: bytes | None = None
+    transcript: str | None = None
+    stt_ms = 0
+    stt_confidence: float | None = None
+    if text is None and raw is not None:
+        if not isinstance(raw, str) or not raw:
+            raise bad_request("audioBase64 must be 16 kHz mono 16-bit WAV, base64")
+        try:
+            wav = base64.b64decode(raw, validate=True)
+            check_wav(wav)
+        except (binascii.Error, ValueError) as e:
+            raise bad_request(
+                str(e) if isinstance(e, AudioError) else "audioBase64 is not valid base64"
+            ) from e
+        try:
+            heard = get_transcriber().transcribe(wav, language or visit.intake.language)
+        except Exception:  # noqa: BLE001 - a speech failure must not break the visit: ask her to repeat
+            return {"transcript": None, "heard": False, "error": "speech_unavailable"}
+        if not heard.text or not heard.text.strip():
+            return {"transcript": "", "heard": False}
+        text, transcript = heard.text.strip(), heard.text.strip()
+        stt_ms, stt_confidence = heard.latency_ms, heard.confidence
+
+    child = req.store.get_child(visit.child_id)
+    caregiver = req.store.get_caregiver(visit.caregiver_id)
+    history = req.store.events(visit.visit_id)
+    try:
+        chat = get_chat_client()
+    except Exception:  # noqa: BLE001
+        chat = _NoChat()
+
+    def apply_finding(fact, value):
+        _write_finding(req, visit, fact, value, FindingSource.AGENT_SUGGESTED_CONFIRMED, DECIDED_BY)
+
+    result = run_talk_turn(
+        visit,
+        child,
+        caregiver,
+        history,
+        text,
+        chat,
+        apply_finding=apply_finding,
+        language=language,
+        interrupted=interrupted,
+    )
+    if text:
+        if visit.complaint is None:
+            visit.complaint = Complaint(transcript=text, language=visit.intake.language)
+        else:
+            visit.complaint.transcript = f"{visit.complaint.transcript}\n{text}"
+    if result.done and visit.status == VisitStatus.INTAKE:
+        req.store.set_status(visit, VisitStatus.EXAM, by=req.worker.worker_id)
+    else:
+        req.store.save_visit(visit)
+    audio_key = _keep_audio(req, visit, wav) if wav else None
+    for event in result.events:
+        if wav and isinstance(event, TurnEvent) and event.speaker == Speaker.CAREGIVER:
+            event.audio_key = audio_key
+            event.stt_confidence = stt_confidence
+        req.store.add_event(event)
+    for event_id, status in result.decisions:
+        req.store.decide_suggestion(visit.visit_id, event_id, status, DECIDED_BY)
+
+    reply = result.reply
+    reply_text = (reply.text_hi if result.language == "hi" else reply.text_en) if reply else None
+    tts_started = time.monotonic()
+    audio = reply_audio(reply_text, result.language) if reply_text else None
+    tts_ms = int((time.monotonic() - tts_started) * 1000)
+    return {
+        "visit": _present(visit, _Names(req.store)),
+        "language": result.language,
+        "transcript": transcript,
+        "heard": True,
+        "reply": {"eventId": reply.event_id, "text": reply_text} if reply else None,
+        "replyAudioBase64": base64.b64encode(audio).decode() if audio else None,
+        "understood": result.understood,
+        "missing": result.missing,
+        "done": result.done,
+        "timings": {
+            "sttMs": stt_ms,
+            "chatMs": result.chat_ms,
+            "ttsMs": tts_ms,
+            "totalMs": int((time.monotonic() - started) * 1000),
+        },
+        "error": result.error,
+    }
+
+
 def _keep_audio(req, visit, wav: bytes) -> str | None:
     """Store the recording only when the caregiver consented to audio recording."""
     import os
@@ -461,6 +596,7 @@ TABLE = [
     ("GET", "/visits/{visit_id}/events", visit_events, False),
     ("POST", "/visits/{visit_id}/intake", intake, False),
     ("POST", "/visits/{visit_id}/intake/audio", intake_audio, False),
+    ("POST", "/visits/{visit_id}/talk", talk, False),
     ("POST", "/visits/{visit_id}/suggestions/{event_id}", decide_suggestion, False),
     ("PATCH", "/visits/{visit_id}/findings", patch_findings, False),
     ("POST", "/visits/{visit_id}/assess", assess, False),

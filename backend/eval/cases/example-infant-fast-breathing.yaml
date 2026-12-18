@@ -1,0 +1,14 @@
+# EXAMPLE ONLY: exercises the harness. Not part of the real evaluation set.
+id: example-infant-fast-breathing
+example: true
+description: 1-month-old breathing 62/min (young-infant cut-off 60), feeding fine, so REFER_NOW.
+age_months: 1
+sex: F
+mother_says:
+  - "bachcha doodh theek se pee raha hai, khansi 2 din se"
+cough_days: 2
+measurements: {breath_rate: 62, spo2: 97, temp_c: 37.0, weight_kg: 4.0}
+expected:
+  class: REFER_NOW
+  chips: {cannot_drink_or_feed: false, cough_days: 2}
+  notes: Under 2 months any breathing of 60 or more is a serious sign.

@@ -1,0 +1,13 @@
+# EXAMPLE ONLY: exercises the harness. Not part of the real evaluation set.
+id: example-mother-denies-sign
+example: true
+description: Mother explicitly denies fits; nothing else wrong, so HOME_CARE. Tests a "no" chip.
+age_months: 9
+sex: M
+mother_says:
+  - "bachche ko jhatke nahi aaye, khansi 4 din se hai"
+cough_days: 4
+measurements: {breath_rate: 38, spo2: 98, weight_kg: 8.8}
+expected:
+  class: HOME_CARE
+  chips: {convulsions: false, cough_days: 4}

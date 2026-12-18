@@ -1,0 +1,13 @@
+# EXAMPLE ONLY: exercises the harness. Not part of the real evaluation set.
+id: example-cough-three-weeks
+example: true
+description: Cough for 21 days with nothing else wrong, so REFER_EVAL (prolonged cough).
+age_months: 20
+sex: M
+mother_says:
+  - "3 hafte se khansi hai"
+cough_days: 21
+measurements: {breath_rate: 30, spo2: 98, weight_kg: 11.0}
+expected:
+  class: REFER_EVAL
+  chips: {cough_days: 21}

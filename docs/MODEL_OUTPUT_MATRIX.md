@@ -40,7 +40,7 @@ The model's slip is used only if every check passes; otherwise the whole slip is
 | English text names another class ("Home care is enough" on a referral) | Template (`class_mismatch`) |
 | **Hindi downgrades a referral** ("अस्पताल ले जाने की ज़रूरत नहीं", "चिंता की कोई बात नहीं") | **Template** (`family_downgrades_referral`) |
 | **Referral that never says where to go** | **Template** (`family_no_referral`) |
-| **Unconditional "go to the doctor now" on TREAT/HOME_CARE** | **Template** (`family_overrefers`); "if … then go to hospital" is fine |
+| **"Go to the doctor/hospital/PHC/CHC now" on TREAT/HOME_CARE** (तुरंत/अभी/जल्दी + डॉक्टर/अस्पताल, or just "डॉक्टर के पास जाना", Devanagari or romanised; checked per sentence) | **Template** (`family_overrefers`); conditional return advice ("अगर … तो तुरंत अस्पताल जाइए", "if … then go immediately") and follow-up visits are fine. Referral classes are unaffected |
 | **TREAT/HOME_CARE with no "come back if …" advice** | **Template** (`family_no_return_advice`) |
 | **Diagnosis claimed to the family** ("टीबी है") | **Template** (`family_diagnosis_claim`) |
 | Drug name (any language) or dose anywhere | Template (`drug_name`, `dose_pattern`); "first dose as per IMNCI chart" is allowed |
@@ -59,4 +59,6 @@ Bold rows were gaps found by this matrix and fixed on Dec 17. The family-line cl
 
 Missed "jhatke aaye the" (convulsions) in Hinglish → now caught by the keyword net. TREAT slip said "आपको तुरंत
 डॉक्टर के पास जाना चाहिए" → now rejected (`family_overrefers`). Paraphrased care lines → now replaced with
-the vetted lines.
+the vetted lines. Dec 18: the gate is now per sentence (a conditional sentence no longer excuses an
+unconditional one beside it) and also catches "डॉक्टर के पास जाना" and "जल्दी"; the slip prompt
+(`inference-v3`) states per class what the family may and must not be told (`FAMILY_GUIDE`).

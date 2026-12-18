@@ -126,3 +126,35 @@ Notes: the HF token is read from Secrets Manager at deploy time and stored as a 
 the SageMaker model (visible to anyone with `sagemaker:DescribeModel`); it is never printed. The model id defaults to
 `google/medgemma-2-E4B-it` (`--hf-model-id` to change). To swap in the fine-tuned model later, point
 `--hf-model-id` at the merged weights or add a LoRA module and redeploy.
+
+## Swapping in the fine-tuned model
+
+The API never hard-codes a model: `saans.llm.factory.get_model_client()` reads `MEDGEMMA_ENDPOINT` (set from the
+`MedgemmaEndpointName` stack parameter, which also scopes the Lambda's `sagemaker:InvokeEndpoint` permission).
+The request is the OpenAI chat body `{"messages","max_tokens","temperature"}` and the reply is read from
+`choices[0].message.content`; a fine-tuned (merged) MedGemma on the same vLLM container is identical. The prompts
+and safety gates are the same for both models. (A LoRA module served by vLLM would additionally need a model name in
+the request body; merge the adapter instead.)
+
+1. Deploy the fine-tuned model as a second endpoint, leaving the base one untouched:
+
+   ```bash
+   python medgemma/endpoint.py deploy --endpoint-name saans-medgemma-ft --hf-model-id <org/merged-model>
+   # or merged weights in S3 (the role in medgemma/role.yaml must be able to read the prefix):
+   python medgemma/endpoint.py deploy --endpoint-name saans-medgemma-ft --model-s3-uri s3://<bucket>/<prefix>/
+   python medgemma/endpoint.py smoke --endpoint-name saans-medgemma-ft
+   ```
+
+   Its SageMaker model and config are named `saans-medgemma-ft-model` / `-config`. Both endpoints cost ~$1/h each
+   while running; `stop --endpoint-name ...` the one you do not use.
+
+2. Switch the API (config only, no code change, no rebuild):
+
+   ```bash
+   infra/use-model.sh saans-medgemma-ft dev            # prints before/after; add --dry-run to only look
+   infra/use-model.sh saans-medgemma dev               # roll back
+   ```
+
+   It runs `aws cloudformation update-stack --use-previous-template` on `saans-<stage>-api`, setting only
+   `MedgemmaEndpointName` and keeping every other parameter (`UsePreviousValue`). Warns if the target endpoint is not
+   `InService`.

@@ -200,11 +200,41 @@ _NO_NEED_RE = re.compile(r"(?:ज़रूरत|जरूरत|आवश्य
 _STAY_HOME_RE = re.compile(r"घर पर ही|घर पर (?:इलाज|देखभाल) (?:हो|की जा) सकती|अपने आप ठीक")
 # "Nothing to worry about" is fine for a non-urgent evaluation, not for an urgent referral.
 _NO_WORRY_RE = re.compile(r"(?:चिंता|घबराने|डरने)(?: करने)? की (?:कोई )?(?:बात|ज़रूरत|जरूरत) नहीं")
-_URGENT_RE = re.compile(r"तुरंत|अभी|फ़ौरन|फौरन|जल्द से जल्द|जल्दी से जल्दी")
-_CONDITION_RE = re.compile(r"अगर|यदि|जब |(?:^|\s)तो(?:\s|$)")
-_RETURN_RE = re.compile(r"अस्पताल|दिखाने|दिखाइए|वापस|दोबारा|फिर से")
+_CONDITION_RE = re.compile(
+    r"अगर|यदि|जब |(?:^|\s)तो(?:\s|$)|\b(?:if|when|whenever|agar|yadi|jab)\b", re.IGNORECASE
+)
+# TREAT/HOME_CARE text that sends the family to a doctor/hospital now. Checked per sentence; a conditional
+# sentence ("अगर ... तो तुरंत अस्पताल जाइए") is return advice and stays allowed, as does a follow-up visit.
+_SENTENCE_SPLIT_RE = re.compile(r"[।.!?\n;]+")
+_NOW_RE = re.compile(
+    r"तुरंत|अभी|फ़ौरन|फौरन|जल्द|जल्दी|तत्काल|\b(?:turant|abhi|fauran|foran|jaldi|jald|"
+    r"immediately|right away|right now|at once|now|urgently|asap)\b",
+    re.IGNORECASE,
+)
+_GO_FACILITY_RE = re.compile(
+    r"डॉक्टर|डाक्टर|अस्पताल|हॉस्पिटल|पीएचसी|सीएचसी|स्वास्थ्य केंद्र|हेल्थ सेंटर|"
+    r"\b(?:doctor|dr|hospital|phc|chc|health cent(?:re|er)|clinic)\b",
+    re.IGNORECASE,
+)
+_GO_VERB_RE = re.compile(
+    r"जा(?:ना|ने|इए|इये|एँ|एं|ओ|ऊँ|ऊं|य)|ले जा|पहुँच|पहुंच|चलिए|दिखा|"
+    r"\b(?:jana|jaana|jaiye|jao|jaye|go|take|visit|reach|see|show)\b",
+    re.IGNORECASE,
+)
+_FOLLOW_UP_RE = re.compile(r"वापस|दोबारा|फिर से|फॉलो|फ़ॉलो|दिन बाद|\bfollow[- ]?up\b", re.IGNORECASE)
+_RETURN_RE = re.compile(r"अस्पताल|डॉक्टर|पीएचसी|सीएचसी|स्वास्थ्य केंद्र|दिखाने|दिखाइए|वापस|दोबारा|फिर से")
 _DIAGNOSIS_RE = re.compile(r"टीबी|टी\.बी|तपेदिक|क्षय रोग|दमा|अस्थमा|कैंसर|कोरोना|एचआईवी")
 _HOME_CLASSES = ("TREAT", "HOME_CARE")
+
+
+def _sends_family_now(text: str) -> bool:
+    """A sentence (not a conditional or follow-up one) telling the family to go to a doctor/hospital now."""
+    for sent in _SENTENCE_SPLIT_RE.split(text):
+        if not sent.strip() or _CONDITION_RE.search(sent) or _FOLLOW_UP_RE.search(sent):
+            continue
+        if _GO_FACILITY_RE.search(sent) and (_NOW_RE.search(sent) or _GO_VERB_RE.search(sent)):
+            return True
+    return False
 
 
 def family_class_problems(lines: Sequence[Any], cls: str) -> list[str]:
@@ -224,9 +254,7 @@ def family_class_problems(lines: Sequence[Any], cls: str) -> list[str]:
         ):
             out.append("family_downgrades_referral")
     if cls in _HOME_CLASSES:
-        if any(
-            _URGENT_RE.search(t) and _FACILITY_RE.search(t) and not _CONDITION_RE.search(t) for t in texts
-        ):
+        if any(_sends_family_now(t) for t in texts):
             out.append("family_overrefers")
         if not any(_CONDITION_RE.search(t) and _RETURN_RE.search(t) for t in texts):
             out.append("family_no_return_advice")

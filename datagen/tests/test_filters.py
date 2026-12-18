@@ -8,6 +8,7 @@ from datagen.filters import (
     class_problems,
     complaint_reasons,
     dose_violations,
+    family_class_problems,
     filter_task,
     label_agreement,
     script_ok,
@@ -309,3 +310,34 @@ def test_care_actions_by_age():
     assert SOOTHE_ACTION not in care_actions("HOME_CARE", 8)
     assert SOOTHE_ACTION in care_actions("HOME_CARE", 30)
     assert care_actions("OUT_OF_SCOPE", 70) == []
+
+
+_RETURN = "अगर साँस तेज़ हो तो तुरंत अस्पताल जाइए।"
+_BASE = ["बच्चे को खाँसी है।", "घर पर देखभाल कीजिए।", "2 दिन बाद दोबारा दिखाने आइए।"]
+
+
+@pytest.mark.parametrize("cls", ["TREAT", "HOME_CARE"])
+@pytest.mark.parametrize(
+    "line",
+    [
+        "आपको तुरंत डॉक्टर के पास जाना चाहिए।",
+        "बच्चे को डॉक्टर के पास ले जाना चाहिए।",
+        "आपको जल्दी बड़े अस्पताल जाना चाहिए।",
+        "अगर बुखार हो तो बताइए। अभी पीएचसी जाइए।",
+        "bachche ko abhi doctor ke paas jaana chahiye",
+    ],
+)
+def test_home_classes_must_not_send_family_to_doctor_now(cls, line):
+    assert "family_overrefers" in family_class_problems([*_BASE, line], cls)
+
+
+@pytest.mark.parametrize("cls", ["TREAT", "HOME_CARE"])
+def test_home_classes_conditional_return_advice_allowed(cls):
+    assert family_class_problems([*_BASE, _RETURN], cls) == []
+    assert family_class_problems([*_BASE, "यदि बच्चा सुस्त हो जाए तो तुरंत डॉक्टर के पास जाइए।"], cls) == []
+
+
+def test_referral_classes_may_send_family_to_hospital_now():
+    line = "बच्चे को अभी अस्पताल ले जाइए।"
+    for cls in ("REFER_URGENT", "REFER_NOW", "REFER_EVAL"):
+        assert family_class_problems([line], cls) == []

@@ -130,7 +130,8 @@ def read_wav(body: bytes) -> tuple[np.ndarray, float]:
 
 
 def input_fn(body, content_type: str):
-    raw = body if isinstance(body, bytes | bytearray) else bytes(body)
+    # SageMaker hands JSON bodies over as str and audio as bytes.
+    raw = body.encode() if isinstance(body, str) else bytes(body)
     if content_type.split(";")[0].strip() == "application/json":
         import base64
 

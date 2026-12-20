@@ -1,0 +1,24 @@
+.board-row { display:flex; flex-wrap:wrap; gap:10px 18px; align-items:center }
+.board-spread { justify-content:space-between }
+.board-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(330px,100%),1fr)); gap:20px; align-items:start }
+.board-stack { display:flex; flex-direction:column; gap:12px; min-width:0; overflow-wrap:anywhere }
+.board-row .btn, .board-stack .btn { min-height:52px; padding:8px 16px; font-size:20px }
+.board-risk { align-self:flex-start; border-radius:12px; padding:4px 12px }
+.board-wait { color:#9B360D }
+.board-status { color:#0B5555 }
+.board-date { display:flex; flex-wrap:wrap; align-items:center; gap:10px; font-weight:700; min-width:0 }
+.board-date input, .board-detail select, .board-detail textarea { min-height:52px; max-width:100%; font:inherit; border:2px solid #D9C39A; border-radius:12px; padding:8px; color:inherit; background:white }
+.board-detail { width:min(100%,760px); align-self:center; gap:18px }
+.board-detail label { font-weight:700 }
+.board-detail select, .board-detail textarea { width:100%; font-weight:400 }
+.board-detail ul { margin:0; padding-inline-start:22px }
+.district { grid-template-columns:repeat(2,minmax(0,1fr)) }
+.district-stat { border-bottom:1px solid #F0E0C2; padding-bottom:6px }
+.district summary { min-height:48px; padding-block:10px; cursor:pointer; color:#0B5555; font-weight:700 }
+.district table { width:100%; font-size:17px; text-align:left }
+.district progress { width:100%; height:12px; accent-color:#0F6B6B }
+.district-chart { display:flex; height:160px; gap:2px; border-bottom:2px solid #5C4B38 }
+.district-chart > div { position:relative; flex:1 }
+.district-chart > div > div { position:absolute; bottom:0; width:100%; background:#0F6B6B }
+.district-chart > div > div + div { background:#9B360D; border-top:1px solid white }
+@media (max-width:820px) { .district { grid-template-columns:1fr } }

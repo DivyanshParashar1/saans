@@ -25,6 +25,7 @@ button{font-family:inherit}
 @keyframes spin{to{transform:rotate(360deg)}}
 .spin{animation:spin 1s linear infinite;transform-origin:center}
 @media (prefers-reduced-motion:reduce){.talk,.bar,.spin{animation:none}}
+.demo-hint{margin-top:auto;display:flex;flex-wrap:wrap;justify-content:center;gap:3px 24px;text-align:center;color:#606865;font-size:16px;line-height:1.5;font-variant-numeric:tabular-nums}
 @media print{.noprint{display:none !important}}
 
 /* ---- app shell (beyond the prototype's shared rules) ---- */
@@ -55,3 +56,36 @@ button{font-family:inherit}
 @keyframes talkpulse{0%{transform:scale(1);opacity:.6}100%{transform:scale(1.35);opacity:0}}
 @keyframes talkbreathe{0%,100%{transform:scale(1)}50%{transform:scale(1.06)}}
 @media (prefers-reduced-motion:reduce){.talk-circle,.talk-circle .talk-ring{animation:none!important}}
+
+.draft-status{display:grid;gap:10px;color:#0b5555}
+.draft-status:empty{display:none}
+.visit-path{list-style:none;display:flex;gap:4px;padding:0;margin:0;font-size:clamp(14px,3vw,18px)}
+.visit-path li{border-top:5px solid #d9c39a;padding:6px 0 0;flex:1;text-align:center;color:#5c4b38}
+.visit-path .reached{border-color:#0f6b6b}
+.visit-path [aria-current]{color:#0b5555;font-weight:800}
+.draft-row{display:flex;flex-wrap:wrap;align-items:center;gap:12px;padding:14px}
+.draft-row strong{flex:1 1 170px}
+@media(max-width:520px){.topbar{gap:8px}.worker{order:3;width:100%;font-size:16px;justify-content:space-between}.langs .lg{padding:0 10px}.card{padding:16px}.col{gap:14px}}
+
+.voice-settings{flex:1 0 100%;display:flex;align-items:center;flex-wrap:wrap;gap:10px 20px;padding:16px 20px;border-radius:16px;background:#edf7f5;color:#124744;font-size:17px}
+.voice-settings label{flex:1 1 345px;display:flex;align-items:center;flex-wrap:wrap;gap:8px 14px;padding:12px 16px;min-height:58px;font-weight:700;cursor:pointer;background:white;border-radius:14px}
+.voice-settings label span{flex:1 1 136px;font-size:20px}
+.voice-settings label small{display:block;font-size:16px;font-weight:500}
+.voice-settings label strong{font-size:17px;background:#f6ebd3;color:#5c4b38;border-radius:20px;padding:4px 12px}
+.voice-settings input:checked ~ strong{color:#0b4f4f;background:#d6efec}
+.voice-settings input{flex:none;appearance:none;margin:0;width:50px;height:30px;border:2px solid #47615e;border-radius:20px;background:#fff;cursor:pointer}
+.voice-settings input:before{content:"";display:block;background:#47615e;width:20px;height:20px;margin:3px;border-radius:50%}
+.voice-settings input:checked{background:#0f6b6b;border-color:#0f6b6b}
+.voice-settings input:checked:before{background:white;transform:translateX(20px)}
+.voice-settings input:disabled{opacity:.6;cursor:wait}
+.voice-settings > span{flex-basis:100%}
+
+.exam-guide { border-radius: 16px; border: 1px solid #b3d5ce; background: #f4fbf9; font-size: 18px; }
+.exam-guide summary { display: flex; align-items: center; gap: 12px; padding: 12px; cursor: pointer; }
+.exam-guide summary::-webkit-details-marker { display: none; }
+.exam-guide summary img { max-width: 33%; height: auto; }
+.exam-guide summary strong { display: block; color: #0b5555; }
+.exam-guide summary strong::after { content: " ▾"; }
+.exam-guide[open] summary strong::after { content: " ▴"; }
+.exam-guide ol { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(230px,100%), 1fr)); gap: 16px; list-style: none; margin: 0; padding: 12px; border-top: 1px solid #b3d5ce; }
+.exam-guide li img { display: block; width: 100%; max-width: 400px; height: auto; margin: 0 auto 8px; }

@@ -17,10 +17,10 @@ vi.mock("../../api/client", async (orig) => ({
 
 function renderIt() {
   return render(
-    <MemoryRouter initialEntries={[{ pathname: "/children/new", state: { phone: "9811111111" } }]}>
+    <MemoryRouter initialEntries={["/children/new"]}>
       <AuthProvider>
         <Routes>
-          <Route path="/children/new" element={<NewChild />} />
+          <Route path="/children/new" element={<NewChild initialPhone="9811111111" />} />
           <Route path="/visits/:visitId/talk" element={<div>TALK PAGE</div>} />
         </Routes>
       </AuthProvider>
@@ -28,22 +28,34 @@ function renderIt() {
   );
 }
 
-async function fillDetails() {
+async function fillDetails(consent = true) {
+  await userEvent.type(screen.getByLabelText("ज़िला"), "Sitapur");
+  await userEvent.type(screen.getByLabelText("राज्य"), "UP");
+  await userEvent.click(screen.getByLabelText("समय से पहले जन्म"));
   await userEvent.type(screen.getByLabelText("माँ का नाम"), "Sita Devi");
   await userEvent.type(screen.getByLabelText("बच्चे का नाम"), "Ravi");
   await userEvent.click(screen.getByRole("button", { name: "लड़का" }));
   await userEvent.click(screen.getByRole("button", { name: /आगे: सहमति/ }));
+  if (consent) {
+    await userEvent.click(screen.getByLabelText(/इलाज का रिकॉर्ड रखना/));
+    await userEvent.click(screen.getByRole("button", {name:"बोलकर / चित्र दिखाकर"}));
+  }
 }
 
 describe("NewChild", () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it("asks for consent with only the care record on by default", async () => {
+  it("requires explicit care consent and a method, with optional scopes off", async () => {
     renderIt();
-    await fillDetails();
-    expect(screen.getByLabelText(/इलाज का रिकॉर्ड रखना/)).toBeChecked();
-    expect(screen.getByLabelText(/इलाज का रिकॉर्ड रखना/)).toBeDisabled();
-    for (const name of [/सिस्टम सुधारने/, /आवाज़ की रिकॉर्डिंग/, /फ़ॉलो-अप के लिए फ़ोन/]) {
+    await fillDetails(false);
+    const save = screen.getByRole("button", {name:/सेव करें और आगे बढ़ें/});
+    expect(save).toBeDisabled();
+    expect(screen.getByLabelText(/इलाज का रिकॉर्ड रखना/)).not.toBeChecked();
+    await userEvent.click(screen.getByLabelText(/इलाज का रिकॉर्ड रखना/));
+    expect(save).toBeDisabled();
+    await userEvent.click(screen.getByRole("button", {name:"हस्ताक्षर"}));
+    expect(save).toBeEnabled();
+    for (const name of [/सिस्टम सुधारने/, /फ़ॉलो-अप के लिए फ़ोन/]) {
       expect(screen.getByLabelText(name)).not.toBeChecked();
     }
   });
@@ -59,15 +71,40 @@ describe("NewChild", () => {
     await userEvent.click(screen.getByRole("button", { name: /सेव करें और आगे बढ़ें/ }));
     expect(await screen.findByText("TALK PAGE")).toBeInTheDocument();
     expect(api.createCaregiver).toHaveBeenCalledWith(expect.objectContaining({ phone: "9811111111", name: "Sita Devi", relation: "MOTHER" }));
-    expect(api.createChild).toHaveBeenCalledWith(expect.objectContaining({ name: "Ravi", sex: "M", dobEstimated: true }));
+    expect(api.createChild).toHaveBeenCalledWith(expect.objectContaining({ name: "Ravi", sex: "M", dobEstimated: true, conditions:[{code:"premature", source:"CAREGIVER_REPORTED"}] }));
     expect(api.createConsent).toHaveBeenCalledWith(
       expect.objectContaining({
         scopes: { careRecord: true, trainingUse: false, audioRecording: false, followUpContact: true },
-        version: "consent-v1",
+        version: "web-consent-v2",
         method: "VOICE_PICTURE",
       }),
     );
-    expect(api.startVisit).toHaveBeenCalledWith(children[0].children[0].childId, "C1");
+    expect(api.startVisit).toHaveBeenCalledWith(children[0].children[0].childId, "C1", expect.any(String));
+  });
+
+  it("retries lost responses with stable, independent request IDs for all four steps", async () => {
+    const lost = new Error("Offline");
+    vi.mocked(api.createCaregiver).mockRejectedValueOnce(lost).mockResolvedValue(children[0].caregiver as never);
+    vi.mocked(api.createChild).mockRejectedValueOnce(lost).mockResolvedValue(children[0].children[0] as never);
+    vi.mocked(api.createConsent).mockRejectedValueOnce(lost).mockResolvedValue({ consentId: "C1" });
+    vi.mocked(api.startVisit).mockRejectedValueOnce(lost).mockResolvedValue(visitStart as never);
+    renderIt();
+    await fillDetails();
+    for (let i = 0; i < 5; i++) {
+      await userEvent.click(screen.getByRole("button", { name: /सेव करें और आगे बढ़ें/ }));
+    }
+    expect(await screen.findByText("TALK PAGE")).toBeInTheDocument();
+    const ids = [api.createCaregiver, api.createChild, api.createConsent].map((fn) => {
+      const calls = vi.mocked(fn).mock.calls;
+      expect(calls).toHaveLength(2);
+      expect(calls[0]).toEqual(calls[1]);
+      return calls[0][0].requestId;
+    });
+    const starts = vi.mocked(api.startVisit).mock.calls;
+    expect(starts[0]).toEqual(starts[1]);
+    ids.push(starts[0][2]);
+    expect(new Set(ids).size).toBe(4);
+    for (const id of ids) expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
   });
 
   it("will not continue without the required details", async () => {

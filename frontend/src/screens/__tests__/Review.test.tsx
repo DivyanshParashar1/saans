@@ -48,7 +48,16 @@ describe("Review", () => {
     at();
     const row = await screen.findByTestId("review-red_flags.cyanosis");
     await userEvent.click(within(row).getByRole("button", { name: /हाँ$/ }));
-    await waitFor(() => expect(api.setFinding).toHaveBeenCalledWith(V, "red_flags.cyanosis", true, "WORKER_OBSERVED"));
+    await waitFor(() => expect(api.setFinding).toHaveBeenCalledWith(V, "red_flags.cyanosis", true, "WORKER_OBSERVED", expect.any(Number)));
+  });
+
+  it("keeps a previously saved invalid reading in the correction list", async () => {
+    wireApi({ ...filled, findings: { ...filled.findings, spo2: { ...filled.findings.spo2!, value: 101 } } });
+    vi.mocked(api.assess).mockRejectedValueOnce(new ApiError(400, "BAD_REQUEST", "Invalid reading", ["spo2"]));
+    at();
+    await userEvent.click(await screen.findByRole("button", { name: "जाँचें" }));
+    const region = await screen.findByRole("region", { name: "ये जवाब अभी बाकी हैं" });
+    expect(within(region).getByTestId("review-spo2")).toHaveTextContent("101");
   });
 
   it("goes to the result when the check succeeds", async () => {
@@ -57,7 +66,7 @@ describe("Review", () => {
     at();
     await userEvent.click(await screen.findByRole("button", { name: "जाँचें" }));
     await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent(`/visits/${V}/result`));
-    expect(api.assess).toHaveBeenCalledWith(V);
+    expect(api.assess).toHaveBeenCalledWith(V, filled.version);
   });
 
   it("shows the missing facts from a 400 and lets the worker answer them there, then retries", async () => {
@@ -74,7 +83,7 @@ describe("Review", () => {
     // answer one yes/no right there
     const cyan = within(region).getByTestId("review-red_flags.cyanosis");
     await userEvent.click(within(cyan).getByRole("button", { name: /नहीं$/ }));
-    await waitFor(() => expect(api.setFinding).toHaveBeenCalledWith(V, "red_flags.cyanosis", false, "WORKER_OBSERVED"));
+    await waitFor(() => expect(api.setFinding).toHaveBeenCalledWith(V, "red_flags.cyanosis", false, "WORKER_OBSERVED", expect.any(Number)));
     await waitFor(() => expect(within(region).queryByTestId("review-red_flags.cyanosis")).toBeNull());
 
     // and a number, by keypad
@@ -83,7 +92,7 @@ describe("Review", () => {
     const dlg = screen.getByRole("dialog");
     for (const d of ["7", "4"]) await userEvent.click(within(dlg).getByRole("button", { name: d }));
     await userEvent.click(within(dlg).getAllByRole("button", { name: "यह मान इस्तेमाल करें" }).at(-1)!);
-    await waitFor(() => expect(api.setFinding).toHaveBeenCalledWith(V, "weight_kg", 7.4, "MANUAL"));
+    await waitFor(() => expect(api.setFinding).toHaveBeenCalledWith(V, "weight_kg", 7.4, "MANUAL", expect.any(Number)));
 
     // retry succeeds -> result page
     vi.mocked(api.assess).mockResolvedValueOnce(visitAssessed as unknown as Visit);

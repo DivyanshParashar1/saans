@@ -1,12 +1,16 @@
 // 12 Referral slip (ui/Slip.dc.html): printable A4, black and white safe.
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, Navigate } from "react-router-dom";
 import { api } from "../api/client";
 import { ErrorBox, Layout } from "../components/Layout";
 import { PATHS } from "../App";
-import { useT } from "../i18n";
+import { useLang, useT } from "../i18n";
 import { CLASS_INFO, factLabel } from "../labels";
 import { useVisit } from "../useVisit";
+import { useDrafts } from "../drafts";
+import { pending } from "../visitSync";
+import { familyInstructions, hasVerifiedSlip } from "./parts/verifiedSlip";
+import { handover, unresolved } from "./parts/Handover";
 import { SlipQr } from "./parts/SlipQr";
 import type { Caregiver, Facility, Measured, Visit } from "../api/types";
 
@@ -25,7 +29,10 @@ function useFacilityNames(ids: (string | undefined)[]): Record<string, string> {
 function useCaregiver(id?: string): Caregiver | null {
   const [c, setC] = useState<Caregiver | null>(null);
   useEffect(() => {
-    if (id) api.caregiver(id).then(setC, () => {});
+    let live = true;
+    setC(null);
+    if (id) api.caregiver(id).then((value) => { if (live) setC(value); }, () => {});
+    return () => { live = false; };
   }, [id]);
   return c;
 }
@@ -107,9 +114,13 @@ const yesNo = (m?: Measured) => (m === undefined ? "—" : m.value ? "Yes / ह�
 
 export default function Slip() {
   const t = useT(S);
-  const { visitId, visit, child, error } = useVisit();
-  const facNames = useFacilityNames([visit?.facilityId, visit?.referral?.toFacilityId]);
-  const mother = useCaregiver(visit?.caregiverId);
+  const { lang } = useLang();
+  const { visitId, visit, child, error, reload } = useVisit();
+  const { drafts, broken } = useDrafts();
+  const conflict = broken.includes(visitId) || (drafts[visitId] && pending(drafts[visitId]));
+  const verified = !conflict && hasVerifiedSlip(visit?.assessment);
+  const facNames = useFacilityNames(verified ? [visit?.facilityId, visit?.referral?.toFacilityId] : []);
+  const mother = useCaregiver(verified ? visit?.caregiverId : undefined);
 
   if (error && !visit)
     return (
@@ -117,6 +128,7 @@ export default function Slip() {
         <ErrorBox error={error} />
       </Layout>
     );
+  if (visit && (!visit.rules || !verified)) return <Navigate to={PATHS.result(visitId)} replace />;
   if (!visit || !visit.rules || !visit.assessment)
     return (
       <Layout>
@@ -126,6 +138,7 @@ export default function Slip() {
 
   const { rules, assessment, findings, referral } = visit;
   const info = CLASS_INFO[rules.riskClass];
+  const family = familyInstructions(assessment, lang);
   const present = (group: Record<string, Measured<boolean>>, prefix: string) =>
     Object.entries(group)
       .filter(([, m]) => m.value === true)
@@ -136,7 +149,9 @@ export default function Slip() {
   const fromFac = visit.display?.fromFacilityName ?? facNames[visit.facilityId] ?? visit.facilityId;
   const toId = referral?.toFacilityId;
   const toFac = toId ? (visit.display?.toFacilityName ?? facNames[toId] ?? toId) : undefined;
-  const url = visit.outputs?.familyPageUrl;
+  const { reasons, note } = handover(visit, "en");
+  const routingIssue = visit.referralRouting === "UNRESOLVED" || (info.refer && !referral);
+  const title = info.refer ? "Referral slip" : "Visit slip";
   const sex = child ? (SEX[child.sex] ?? child.sex) : "";
 
   return (
@@ -152,16 +167,17 @@ export default function Slip() {
         <span style={{ fontSize: 18, color: "#5C4B38" }}>{t.hint}</span>
       </div>
 
+      <div className="noprint"><ErrorBox error={error} /></div>
       <article
         className="slip"
-        aria-label="Referral slip"
-        style={{ width: "100%", maxWidth: 794, minHeight: 1123, margin: "0 auto", background: "#fff", boxShadow: "0 4px 24px rgba(43,33,24,.18)", padding: "44px 48px", boxSizing: "border-box", color: "#1B1B1B", display: "flex", flexDirection: "column", gap: 16, fontSize: 16, lineHeight: 1.5 }}
+        aria-label={title}
+        style={{ width: "100%", maxWidth: 794, minHeight: 1123, margin: "0 auto", background: "#fff", boxShadow: "0 4px 24px rgba(43,33,24,.18)", padding: "clamp(14px, 4vw, 44px)", boxSizing: "border-box", color: "#1B1B1B", display: "flex", flexDirection: "column", gap: 16, fontSize: 16, lineHeight: 1.5 }}
       >
         <header style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 12, borderBottom: "3px solid #0F6B6B", paddingBottom: 12 }}>
           <div>
-            <div className="hd" style={{ fontSize: 26 }}>Saans Check · Referral slip</div>
+            <div className="hd" style={{ fontSize: 26 }}>Saans · {title}</div>
             <div style={{ fontSize: 16, fontWeight: 600 }}>
-              <span lang="hi">रेफ़रल पर्ची</span> · Child under 5 with cough
+              <span lang="hi">{info.refer ? "रेफ़रल पर्ची" : "जाँच पर्ची"}</span> · Child under 5 with cough
             </div>
           </div>
           <div className="slip-class hd" style={{ padding: "8px 16px", borderRadius: 14, background: info.bg, color: info.color, fontSize: 24, lineHeight: 1.1 }}>
@@ -187,14 +203,17 @@ export default function Slip() {
               <span style={{ display: "inline-block", minWidth: 180, borderBottom: "2px solid #1B1B1B", height: 22 }} />
             )}
           </Field>
-          <Field label="Referred from / कहाँ से">{`${fromFac} · ${refWorker}`}</Field>
-          <Field label="Time of referral / समय">{dateTime(referral?.referredAt ?? visit.startedAt)}</Field>
+          <Field label="Centre / केंद्र">{`${fromFac} · ${refWorker}`}</Field>
+          <Field label="Time / समय">{dateTime(referral?.referredAt ?? visit.startedAt)}</Field>
         </section>
 
-        <section style={{ padding: "10px 14px", borderRadius: 14, background: "#F1F8F7" }}>
+        {routingIssue ? <div role="alert" style={{ border: "3px solid #7A3704", padding: 12, fontWeight: 700 }}>
+          {unresolved.hi}<br/>{unresolved.en}
+        </div> : referral && <section style={{ padding: "10px 14px", borderRadius: 14, background: "#F1F8F7" }}>
           <div style={lbl}>Referred to / किसके पास</div>
           <div className="hd" style={{ fontSize: 24 }}>{toFac ?? "—"}</div>
-        </section>
+        </section>}
+        {visit.followUp?.dueDate && <Field label="Follow-up / अगली जाँच">{visit.followUp.dueDate}</Field>}
 
         <section>
           <h2 style={h2}>Findings / जाँच</h2>
@@ -216,9 +235,9 @@ export default function Slip() {
           <h2 style={h2}>Classification and rules fired / नियम</h2>
           <div style={{ fontWeight: 800, fontSize: 20 }}>{info.en}</div>
           <ul style={{ margin: "4px 0 0", paddingLeft: 22 }}>
-            {rules.firedRules.map((r) => (
-              <li key={r.id}>
-                {r.reasonEn}
+            {reasons.map((r) => (
+              <li key={r}>
+                {r}
               </li>
             ))}
           </ul>
@@ -227,33 +246,19 @@ export default function Slip() {
 
         <section>
           <h2 style={h2}>Note to the Medical Officer</h2>
-          <p lang="en" style={{ margin: 0 }}>{assessment.moNote}</p>
+          <p lang="en" style={{ margin: 0 }}>{note}</p>
         </section>
 
         <section style={{ display: "flex", flexWrap: "wrap", gap: 16, alignItems: "flex-start" }}>
           <div style={{ flex: "1 1 380px" }}>
             <h2 style={h2}>परिवार के लिए / For the family</h2>
-            <ol lang="hi" style={{ margin: 0, paddingLeft: 22, fontSize: 18 }}>
-              {[...assessment.familyHi, ...assessment.careHi].map((l, i) => (
+            {family ? <ol lang={lang} style={{ margin: 0, paddingLeft: 22, fontSize: 18 }}>
+              {[...family.family, ...family.care].map((l, i) => (
                 <li key={i}>{l}</li>
               ))}
-            </ol>
+            </ol> : <p>English instructions unavailable. Select हिन्दी to print the saved Hindi instructions.</p>}
           </div>
-          <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 6, fontSize: 14, fontWeight: 600, width: 170, textAlign: "center" }}>
-            {url ? (
-              <SlipQr url={url} />
-            ) : (
-              <div
-                role="img"
-                aria-label="QR code area"
-                style={{ width: 130, height: 130, border: "2px dashed #1B1B1B", display: "flex", alignItems: "center", justifyContent: "center", textAlign: "center", fontSize: 13 }}
-              >
-                QR code (not available)
-              </div>
-            )}
-            <span lang="hi">स्कैन करें: बच्चे की देखभाल की जानकारी और आवाज़</span>
-            <span lang="en" style={{ fontWeight: 400 }}>Scan for care instructions and audio</span>
-          </div>
+          {family && <SlipQr outputs={visit.outputs} refresh={reload} language={lang} />}
         </section>
 
         <div style={{ marginTop: "auto", display: "flex", flexWrap: "wrap", gap: 24, alignItems: "flex-end", justifyContent: "space-between" }}>

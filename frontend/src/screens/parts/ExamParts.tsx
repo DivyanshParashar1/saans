@@ -1,6 +1,6 @@
 // Pieces shared by the Exam steps and the Review screen: yes/no buttons, source tag, keypad,
-// the "take a reading" dialog (mock device or keypad), and the numeric facts' rules.
-import { useEffect, useRef, useState, type ReactNode } from "react";
+// the manual reading dialog and numeric input formats.
+import { useState, type ReactNode } from "react";
 import type { FindingSource } from "../../api/types";
 import { useT } from "../../i18n";
 import { FACTS } from "../../labels";
@@ -15,18 +15,14 @@ export interface NumericSpec {
   min: number;
   max: number;
   unit: string;
-  /** a plausible value for the mock device; no mock when absent */
-  mock?: () => number;
 }
 
-const rnd = (lo: number, hi: number, dec: number) => Number((lo + Math.random() * (hi - lo)).toFixed(dec));
-
 export const NUMERIC: Record<string, NumericSpec> = {
-  weight_kg: { dec: 1, digits: 3, min: 1, max: 40, unit: "kg", mock: () => rnd(5, 12, 1) },
-  temp_c: { dec: 1, digits: 3, min: 30, max: 43, unit: "°C", mock: () => rnd(36.4, 38.8, 1) },
-  spo2: { dec: 0, digits: 3, min: 50, max: 100, unit: "%", mock: () => rnd(90, 99, 0) },
-  breath_rate: { dec: 0, digits: 3, min: 5, max: 150, unit: "/min" },
-  cough_days: { dec: 0, digits: 3, min: 0, max: 365, unit: "" },
+  weight_kg: { dec: 1, digits: 4, min: 0.1, max: 999.9, unit: "kg" },
+  temp_c: { dec: 1, digits: 4, min: 0, max: 999.9, unit: "°C" },
+  spo2: { dec: 0, digits: 3, min: 0, max: 100, unit: "%" },
+  breath_rate: { dec: 0, digits: 3, min: 0, max: 999, unit: "/min" },
+  cough_days: { dec: 0, digits: 4, min: 0, max: 9999, unit: "" },
 };
 
 export interface FactGroup {
@@ -62,13 +58,10 @@ const S = {
     close: "बंद करें",
     clear: "सब मिटाएँ",
     del: "एक मिटाएँ",
-    readDev: "डिवाइस से पढ़ें",
     enterMan: "हाथ से डालें",
-    connecting: "डिवाइस से जुड़ रहा है...",
-    reading: "पढ़ रहा है... स्थिर रखें",
-    mockDev: "नकली डिवाइस (डेमो)",
     useValue: "यह मान इस्तेमाल करें",
     tapNums: "नीचे के नंबर दबाइए",
+    decimal: "अंतिम अंक दशमलव के बाद आएगा। जैसे 7.4 के लिए 74 दबाएँ।",
     range: "{min} से {max} के बीच का मान डालिए",
     saving: "सहेज रहे हैं...",
     src_COUNTED: "गिनती (टाइमर)",
@@ -85,13 +78,10 @@ const S = {
     close: "Close",
     clear: "Clear all",
     del: "Delete one",
-    readDev: "Read from device",
     enterMan: "Enter manually",
-    connecting: "Connecting to device...",
-    reading: "Reading... hold still",
-    mockDev: "mock device (demo)",
     useValue: "Use this value",
     tapNums: "Tap the numbers below",
+    decimal: "The last digit is after the decimal point. Tap 74 for 7.4.",
     range: "Enter a value between {min} and {max}",
     saving: "Saving...",
     src_COUNTED: "Counted (timer)",
@@ -108,7 +98,7 @@ export function useExamCommon() {
 }
 
 export function fmtValue(v: number, dec: number): string {
-  return dec ? v.toFixed(dec) : String(v);
+  return dec && Number(v.toFixed(dec)) === v ? v.toFixed(dec) : String(v);
 }
 
 // ---------- small components ----------
@@ -207,54 +197,27 @@ export function ExamKeypad({ onDigit, onBack, onClear }: { onDigit: (d: string) 
   );
 }
 
-type DevicePhase = "idle" | "connecting" | "reading" | "done";
-
-export const DEVICE_DELAYS = { connect: 1200, read: 1600 };
-
-/**
- * "Take a reading" dialog: a mock device (demo) or the on-screen keypad. Out-of-range values are refused
- * with a message. Calls onSave(value, "DEVICE" | "MANUAL"); throws from onSave are shown and the dialog stays open.
- */
 export function ExamReadingDialog({
   title,
   label,
   spec,
-  allowDevice = true,
   onSave,
   onClose,
 }: {
   title: string;
   label: string;
   spec: NumericSpec;
-  allowDevice?: boolean;
-  onSave: (value: number, source: "DEVICE" | "MANUAL") => Promise<void>;
+  onSave: (value: number, source: "MANUAL") => Promise<void>;
   onClose: () => void;
 }) {
   const t = useT(S);
-  const [phase, setPhase] = useState<DevicePhase>("idle");
-  const [devValue, setDevValue] = useState<number | null>(null);
   const [digits, setDigits] = useState("");
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
-  useEffect(() => () => timers.current.forEach(clearTimeout), []);
-
-  const hasDevice = allowDevice && !!spec.mock;
   const manual = digits ? Number(digits) / 10 ** spec.dec : null;
   const shown = manual === null ? "—" : fmtValue(manual, spec.dec);
 
-  const startDevice = () => {
-    setPhase("connecting");
-    timers.current.push(
-      setTimeout(() => setPhase("reading"), DEVICE_DELAYS.connect),
-      setTimeout(() => {
-        setDevValue(spec.mock!());
-        setPhase("done");
-      }, DEVICE_DELAYS.connect + DEVICE_DELAYS.read),
-    );
-  };
-
-  const save = async (value: number, source: "DEVICE" | "MANUAL") => {
+  const save = async (value: number, source: "MANUAL") => {
     if (!(value >= spec.min && value <= spec.max)) {
       setErr(t.range.replace("{min}", String(spec.min)).replace("{max}", String(spec.max)) + (spec.unit ? ` ${spec.unit}` : ""));
       return;
@@ -271,55 +234,21 @@ export function ExamReadingDialog({
     }
   };
 
-  const spin = (c: string) => (
-    <svg className="spin" aria-hidden="true" width="40" height="40" viewBox="0 0 40 40" fill="none" stroke={c} strokeWidth="5" strokeLinecap="round">
-      <path d="M20 4a16 16 0 0116 16" />
-    </svg>
-  );
-
   return (
     <div style={{ position: "fixed", inset: 0, background: "rgba(43,33,24,.62)", display: "flex", alignItems: "center", justifyContent: "center", padding: 20, zIndex: 50 }}>
-      <div role="dialog" aria-modal="true" aria-label={title} style={{ background: "#FFF8EC", borderRadius: 28, width: "100%", maxWidth: 1040, maxHeight: "100%", overflow: "auto", padding: "24px 28px", display: "flex", flexDirection: "column", gap: 18 }}>
+      <div role="dialog" aria-modal="true" aria-label={title} style={{ background: "#FFF8EC", borderRadius: 28, width: "100%", maxWidth: 500, maxHeight: "100%", overflow: "auto", padding: "clamp(8px, 3vw, 24px)", display: "flex", flexDirection: "column", gap: 18 }}>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16 }}>
           <h2 style={{ fontSize: 32 }}>{title}</h2>
-          <button type="button" className="btn sec" onClick={onClose}>
+          <button type="button" className="btn sec" disabled={busy} onClick={onClose}>
             <Ico size={24}>{CROSS}</Ico>
             <span>{t.close}</span>
           </button>
         </div>
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(min(400px,100%),1fr))", gap: 20 }}>
-          {hasDevice && (
-            <section className="card" style={{ display: "flex", flexDirection: "column", gap: 14, alignItems: "flex-start" }}>
-              <h3 style={{ fontSize: 28 }}>{t.readDev}</h3>
-              {phase === "idle" && (
-                <button type="button" className="btn tl" style={{ minHeight: 72, fontSize: 26 }} onClick={startDevice}>
-                  {t.readDev}
-                </button>
-              )}
-              {(phase === "connecting" || phase === "reading") && (
-                <div role="status" style={{ display: "flex", alignItems: "center", gap: 14, fontSize: 24, fontWeight: 700 }}>
-                  {spin(phase === "connecting" ? "#B45309" : "#0F6B6B")}
-                  {phase === "connecting" ? t.connecting : t.reading}
-                </div>
-              )}
-              {phase === "done" && devValue !== null && (
-                <div style={{ display: "flex", flexDirection: "column", gap: 12, alignItems: "flex-start" }}>
-                  <div className="hd" style={{ fontSize: 48, color: "#0B5555" }} data-testid="device-value">
-                    {fmtValue(devValue, spec.dec)} {spec.unit}
-                  </div>
-                  <span className="tag tg">{t.mockDev}</span>
-                  <button type="button" className="btn pri" disabled={busy} onClick={() => save(devValue, "DEVICE")}>
-                    <Ico size={26}>{CHECK}</Ico>
-                    <span>{t.useValue}</span>
-                  </button>
-                </div>
-              )}
-            </section>
-          )}
           <section className="card" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
             <h3 style={{ fontSize: 28 }}>{t.enterMan}</h3>
-            <div className="muted">{t.tapNums}</div>
-            <div style={{ display: "flex", alignItems: "baseline", gap: 10, padding: "8px 16px", border: "3px solid #0F6B6B", borderRadius: 16, background: "#fff" }}>
+            <div className="muted">{spec.dec ? t.decimal : t.tapNums}</div>
+            <div style={{ display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: 10, padding: "8px 16px", border: "3px solid #0F6B6B", borderRadius: 16, background: "#fff" }}>
               <span className="muted" style={{ fontSize: 18, flex: 1 }}>
                 {label}
               </span>

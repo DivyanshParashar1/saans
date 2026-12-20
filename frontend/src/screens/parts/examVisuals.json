@@ -1,0 +1,178 @@
+{
+  "spo2": [
+    {
+      "image": "probe",
+      "hi": "बच्चे के वज़न और माप की जगह के लिए सही सेंसर चुनें। उँगली वाला क्लिप तभी लगाएँ जब वह सही आकार का हो।",
+      "en": "Choose a sensor for the child’s weight and the site specified by the manufacturer. Use a finger clip only if it fits."
+    },
+    {
+      "image": "align",
+      "hi": "गर्म उँगली को स्थिर रखें। सेंसर की रोशनी और डिटेक्टर आमने-सामने रखें।",
+      "en": "Keep the finger warm and still. Align the light and detector on opposite sides of the finger."
+    },
+    {
+      "image": "signal",
+      "hi": "नाड़ी का संकेत और रीडिंग स्थिर होने दें। संकेत कमज़ोर हो तो सेंसर की जगह फिर जाँचें।",
+      "en": "Wait for a steady pulse signal and a stable reading. If the signal is poor, recheck the sensor position."
+    },
+    {
+      "image": "oxygen",
+      "hi": "SpO₂ का प्रतिशत लिखें। PR नाड़ी है। गंभीर लक्षण हों तो इलाज में देर न करें।",
+      "en": "Record the SpO₂ percentage. PR is the pulse rate. Never delay urgent care for a reading."
+    }
+  ],
+  "weight_kg": [
+    {
+      "image": "zero",
+      "hi": "बच्चे के लिए सही तराज़ू समतल, मज़बूत जगह पर रखें। खाली तराज़ू पर शून्य जाँचें।",
+      "en": "Set a suitable child scale on a firm, level surface. Check that the empty scale reads zero."
+    },
+    {
+      "image": "weigh",
+      "hi": "शिशु को तराज़ू के बीच में लिटाएँ। हाथ पास रखें और उसे कभी अकेला न छोड़ें।",
+      "en": "For an infant scale, lay the baby in the centre. Keep your hands close and never leave the baby unattended."
+    },
+    {
+      "image": "kilograms",
+      "hi": "अंक स्थिर होने पर वज़न किलो में लिखें।",
+      "en": "Wait until the display settles. Record the weight in kilograms (kg)."
+    }
+  ],
+  "temp_c": [
+    {
+      "image": "armpit",
+      "hi": "डिजिटल थर्मामीटर की नोक सूखी बगल में ऊपर त्वचा से लगाएँ।",
+      "en": "Place the digital thermometer tip high in the dry armpit, touching skin."
+    },
+    {
+      "image": "hold",
+      "hi": "बच्चे की बाँह शरीर से धीरे से सटाकर रखें।",
+      "en": "Gently hold the child’s arm against their side to keep the tip in place."
+    },
+    {
+      "image": "degrees",
+      "hi": "थर्मामीटर के निर्देश के अनुसार संकेत मिलने पर तापमान °C में लिखें।",
+      "en": "Wait for the thermometer’s completion signal, then record the temperature in °C."
+    }
+  ],
+  "breath_rate": [
+    {
+      "image": "calm",
+      "hi": "शांत बच्चे की छाती या पेट साफ़ दिखाई देना चाहिए।",
+      "en": "Let the child settle. Make sure you can see the chest or abdomen."
+    },
+    {
+      "image": "rise",
+      "hi": "छाती या पेट का एक बार ऊपर उठना एक साँस है।",
+      "en": "Count each rise of the chest or abdomen as one breath."
+    },
+    {
+      "image": "timer",
+      "hi": "पूरे 60 सेकंड तक हर साँस पर एक बार दबाएँ। गिनती छूटे तो फिर से शुरू करें।",
+      "en": "Tap once per breath for a full 60 seconds. Restart if you lose count."
+    }
+  ],
+  "chest_indrawing": [
+    {
+      "image": "outward",
+      "hi": "बच्चा शांत हो तो साँस अंदर लेते समय नीचे की पसलियाँ देखें। आम तौर पर वे बाहर की ओर उठती हैं।",
+      "en": "While the child is calm, watch the lower ribs during a breath in. They normally move outwards."
+    },
+    {
+      "image": "inward",
+      "hi": "क्या हर साँस अंदर लेते समय निचली छाती साफ़ अंदर खिंचती है? केवल पसलियों के बीच की त्वचा को न गिनें।",
+      "en": "On each breath in, does the lower chest wall clearly pull in? Movement of just the skin between the ribs does not count."
+    }
+  ],
+  "cough_days": [
+    {
+      "image": "days",
+      "hi": "पूछें कि खाँसी किस दिन शुरू हुई और कितने दिन हो गए।",
+      "en": "Ask when the cough began and how many days it has lasted."
+    }
+  ],
+  "danger_signs.cannot_drink_or_feed": [
+    {
+      "image": "talk",
+      "hi": "पूछें कि बच्चा दूध या तरल चूस और निगल पा रहा है या नहीं। ज़बरदस्ती न पिलाएँ।",
+      "en": "Ask whether the child can suck and swallow feeds or fluids. Never force a feed."
+    }
+  ],
+  "danger_signs.vomits_everything": [
+    {
+      "image": "talk",
+      "hi": "पूछें कि हर बार सब उलट जाता है या कुछ पेट में रहता है।",
+      "en": "Ask whether the child vomits every feed or can keep anything down."
+    }
+  ],
+  "danger_signs.convulsions": [
+    {
+      "image": "talk",
+      "hi": "इस बीमारी के दौरान झटके या अकड़न के बारे में पूछें।",
+      "en": "Ask the caregiver to describe any episodes of jerking or stiffening during this illness."
+    }
+  ],
+  "danger_signs.lethargic_or_unconscious": [
+    {
+      "image": "awake",
+      "hi": "देखें कि बच्चा जागता है और आवाज़ पर ध्यान देता है या नहीं।",
+      "en": "Check whether the child wakes and pays attention when spoken to."
+    }
+  ],
+  "danger_signs.stridor_when_calm": [
+    {
+      "image": "listen",
+      "hi": "शांत बच्चे की साँस अंदर लेते समय कर्कश आवाज़ सुनें।",
+      "en": "Listen for a harsh sound as the calm child breathes in."
+    }
+  ],
+  "danger_signs.severe_malnutrition": [
+    {
+      "image": "kilograms",
+      "hi": "स्थानीय बाल पोषण प्रोटोकॉल के अनुसार पूरी जाँच करें। केवल वज़न से निर्णय न लें।",
+      "en": "Use the full local nutrition assessment. Weight alone cannot establish severe malnutrition."
+    }
+  ],
+  "red_flags.gasping_or_irregular_breathing": [
+    {
+      "image": "rise",
+      "hi": "साँस का क्रम देखें। हाँफने या रुक-रुक कर साँस आने पर तुरंत मदद लें।",
+      "en": "Watch the breathing pattern. Get urgent help for gasping or irregular breathing."
+    }
+  ],
+  "red_flags.cold_hands_and_feet": [
+    {
+      "image": "extremities",
+      "hi": "बच्चे के हाथ और पैर दोनों छूकर ठंडक जाँचें।",
+      "en": "Feel both the child’s hands and feet for unusual coldness."
+    }
+  ],
+  "red_flags.altered_sensorium": [
+    {
+      "image": "awake",
+      "hi": "बच्चे की प्रतिक्रिया देखें। पूछें कि क्या यह रोज़ से अलग है।",
+      "en": "Observe how the child responds and ask whether this differs from usual."
+    }
+  ],
+  "red_flags.cyanosis": [
+    {
+      "image": "mouth",
+      "hi": "अच्छी रोशनी में होंठ और जीभ का रंग देखें। तीर जाँच की जगह दिखाता है।",
+      "en": "In good light, check the lips and tongue for a blue colour. The arrow shows where to look."
+    }
+  ],
+  "infant_signs.abnormal_temperature": [
+    {
+      "image": "degrees",
+      "hi": "शिशु का मापा हुआ तापमान स्थानीय शिशु प्रोटोकॉल से मिलाएँ।",
+      "en": "Compare the measured temperature with your local young infant protocol."
+    }
+  ],
+  "infant_signs.reduced_movement": [
+    {
+      "image": "movement",
+      "hi": "देखें कि शिशु अपने आप हाथ-पैर हिलाता है या नहीं।",
+      "en": "Watch whether the baby moves their arms and legs spontaneously."
+    }
+  ]
+}

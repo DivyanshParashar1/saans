@@ -83,7 +83,6 @@ export function ReviewFactRow({
           title={t.mT}
           label={factLabel(label, lang)}
           spec={spec}
-          allowDevice={label !== "breath_rate" && label !== "cough_days"}
           onClose={() => setOpen(false)}
           onSave={(v, src) => save(label, v, label === "cough_days" ? "CAREGIVER_ANSWER" : src)}
         />

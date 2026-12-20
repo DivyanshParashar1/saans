@@ -10,7 +10,7 @@ import children from "../../api/fixtures/children.json";
 import visitStart from "../../api/fixtures/visit_start.json";
 
 export const startVisit = visitStart as unknown as Visit;
-export const aarav = (children as unknown as { children: Child[] }[])[0].children[0];
+export const diya = (children as unknown as { children: Child[] }[])[0].children[1];
 
 const CAMEL: Record<string, string> = { weight_kg: "weightKg", temp_c: "tempC", spo2: "spo2", breath_rate: "breathRate", cough_days: "coughDays", chest_indrawing: "chestIndrawing" };
 
@@ -18,7 +18,7 @@ const CAMEL: Record<string, string> = { weight_kg: "weightKg", temp_c: "tempC", 
 export function wireApi(initial: Visit) {
   let visit: Visit = structuredClone(initial);
   vi.mocked(api.getVisit).mockImplementation(async () => structuredClone(visit));
-  vi.mocked(api.getChild).mockResolvedValue(aarav);
+  vi.mocked(api.getChild).mockResolvedValue(diya);
   vi.mocked(api.setFinding).mockImplementation(async (_id: string, field: string, value: number | boolean, source: FindingSource) => {
     const m = { value, source };
     const [head, sub] = field.split(".");
@@ -28,6 +28,7 @@ export function wireApi(initial: Visit) {
     } else {
       (visit.findings as unknown as Record<string, unknown>)[CAMEL[head]] = m;
     }
+    visit.version += 1;
     visit = structuredClone(visit);
     return structuredClone(visit);
   });

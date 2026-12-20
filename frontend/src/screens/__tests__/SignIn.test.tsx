@@ -8,6 +8,12 @@ import { api } from "../../api/client";
 import { AuthProvider } from "../../auth";
 import SignIn from "../SignIn";
 
+// These tests cover the local worker picker. SignInCognito covers the deployed flow.
+vi.mock("../../api/cognito", async (orig) => ({
+  ...(await orig<typeof import("../../api/cognito")>()),
+  AUTH_MODE: "dev",
+}));
+
 vi.mock("../../api/client", async (orig) => ({
   ...(await orig<typeof import("../../api/client")>()),
   api: { me: vi.fn() },

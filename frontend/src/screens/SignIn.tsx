@@ -1,4 +1,4 @@
-// 1 Sign-in (ui/Main.dc.html). Local dev: pick a demo worker. Deployed phone + PIN is shown but disabled.
+// 1 Sign-in (ui/Main.dc.html). Local dev: pick a demo worker. The shared demo uses normal phone and PIN sign-in.
 import { useEffect, useState } from "react";
 import { Navigate, useNavigate } from "react-router-dom";
 import { SignInError, AUTH_MODE } from "../api/cognito";
@@ -18,7 +18,7 @@ const S = {
     nextBtn: "आगे",
     editPhone: "नंबर बदलें",
     signIn: "साइन इन",
-    hint: "डेमो: कोई भी 4 अंक चलेंगे।",
+    nurse: "डेमो नर्स", doctor: "डेमो डॉक्टर", pin: "पिन",
     s1: "1. नंबर",
     s2: "2. पिन",
     didi: "नमस्ते! कृपया अपना फ़ोन नंबर और पिन डालिए।",
@@ -44,7 +44,7 @@ const S = {
     nextBtn: "Next",
     editPhone: "Change number",
     signIn: "Sign in",
-    hint: "Demo: any 4 digits will work.",
+    nurse: "Demo nurse", doctor: "Demo doctor", pin: "PIN",
     s1: "1. Number",
     s2: "2. PIN",
     didi: "Namaste! Please enter your phone number and PIN.",
@@ -78,14 +78,14 @@ export default function SignIn() {
 
   useEffect(() => setErr(error), [error]);
 
-  if (me) return <Navigate to={me.worker.role === "MO" ? "/board" : "/find"} replace />;
+  if (me) return <Navigate to={["MO","DOCTOR"].includes(me.worker.role) ? "/board" : "/find"} replace />;
 
   const go = async (id: string) => {
     setBusy(id);
     setErr(null);
     try {
       const m = await signIn(id);
-      navigate(m.worker.role === "MO" ? "/board" : "/find", { replace: true });
+      navigate(["MO","DOCTOR"].includes(m.worker.role) ? "/board" : "/find", { replace: true });
     } catch (e) {
       setErr(e);
     } finally {
@@ -98,7 +98,7 @@ export default function SignIn() {
     setErr(null);
     try {
       const m = await signInPin(phone, pin);
-      navigate(m.worker.role === "MO" ? "/board" : "/find", { replace: true });
+      navigate(["MO","DOCTOR"].includes(m.worker.role) ? "/board" : "/find", { replace: true });
     } catch (e) {
       setPin("");
       if (e instanceof SignInError) {
@@ -165,7 +165,6 @@ export default function SignIn() {
                   <span key={i} style={{ width: 64, height: 64, borderRadius: "50%", border: "4px solid #0F6B6B", background: i < pin.length ? "#0F6B6B" : "#fff" }} />
                 ))}
               </div>
-              {!deployed && <div style={{ fontSize: 18, color: "#5C4B38" }}>{t.hint}</div>}
               {deployed && <ErrorBox error={err} />}
               <div style={{ display: "flex", flexWrap: "wrap", gap: 14 }}>
                 <button type="button" className="btn sec" onClick={() => setStage(0)}>
@@ -188,6 +187,12 @@ export default function SignIn() {
           onClear={() => setValue(() => "")}
         />
       </div>
+      {deployed && (
+        <div className="demo-hint noprint">
+          <span>{t.nurse} · 9811111111 · {t.pin} 1460</span>
+          <span>{t.doctor} · 9822222222 · {t.pin} 4501</span>
+        </div>
+      )}
     </Layout>
   );
 }

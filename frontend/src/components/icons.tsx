@@ -1,14 +1,6 @@
 // Icons from the ui/ prototype.
 export function LogoIcon({ size = 44 }: { size?: number }) {
-  return (
-    <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="#0F6B6B" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-      <circle cx="12" cy="12" r="11.2" fill="#FFE7C2" stroke="#B45309" />
-      <g transform="translate(5 5) scale(.58)">
-        <path d="M12 4v9M12 13c-2 1-3 2-4 3M12 13c2 1 3 2 4 3" />
-        <path d="M9 8C6 8 3 13 3 17c0 2 1 3 3 3 2 0 3-1 3-3V8zM15 8c3 0 6 5 6 9 0 2-1 3-3 3-2 0-3-1-3-3V8z" />
-      </g>
-    </svg>
-  );
+  return <img src="/saans.svg" alt="" width={size} height={size} />;
 }
 
 export function PersonIcon() {

@@ -3,6 +3,7 @@ import { Navigate, Route, Routes, useParams } from "react-router-dom";
 import { RequireAuth } from "./auth";
 import Board from "./screens/Board";
 import Exam from "./screens/Exam";
+import FollowUps from "./screens/FollowUps";
 import FindChild from "./screens/FindChild";
 import MotherMode from "./screens/MotherMode";
 import NewChild from "./screens/NewChild";
@@ -16,6 +17,7 @@ import Talk from "./screens/Talk";
 export const PATHS = {
   signIn: "/",
   find: "/find",
+  followUps: "/follow-ups",
   newChild: "/children/new",
   talk: (id: string) => `/visits/${id}/talk`,
   exam: (id: string, step?: string) => `/visits/${id}/exam${step ? `/${step}` : ""}`,
@@ -38,6 +40,7 @@ export default function App() {
   return (
     <Routes>
       <Route path="/" element={<SignIn />} />
+      <Route path="/follow-ups" element={auth(<FollowUps />)} />
       <Route path="/find" element={auth(<FindChild />)} />
       <Route path="/children/new" element={auth(<NewChild />)} />
       <Route path="/visits/:visitId/talk" element={auth(<Talk />)} />

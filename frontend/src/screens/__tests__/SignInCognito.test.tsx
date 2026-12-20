@@ -44,6 +44,18 @@ describe("SignIn with Cognito", () => {
     sessionStorage.clear();
   });
 
+  it("keeps shared demo details visible on both steps and requires manual sign-in", async () => {
+    renderIt();
+    expect(screen.getByText(/9811111111 · पिन [0-9]{4}/)).toBeVisible();
+    expect(screen.getByText(/9822222222 · पिन [0-9]{4}/)).toBeVisible();
+    expect(screen.queryByText(/9833333333/)).not.toBeInTheDocument();
+    await typeDigits("9811111111");
+    await userEvent.click(screen.getByRole("button", { name: "आगे" }));
+    expect(screen.getByText(/9811111111 · पिन [0-9]{4}/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "साइन इन" })).toBeDisabled();
+    expect(signInWithPin).not.toHaveBeenCalled();
+  });
+
   it("hides the demo-worker picker", () => {
     renderIt();
     expect(screen.queryByRole("button", { name: /सुनीता/ })).not.toBeInTheDocument();

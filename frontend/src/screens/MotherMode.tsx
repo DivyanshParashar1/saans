@@ -1,11 +1,17 @@
-// 11 Mother mode (ui/Mother.dc.html): very large Hindi text for the mother, with a play button.
-import { Link } from "react-router-dom";
+// 11 Mother mode (ui/Mother.dc.html): large family instructions for the mother, with a play button.
+import { useState } from "react";
+import { SlipQr } from "./parts/SlipQr";
+import { unresolved } from "./parts/Handover";
+import { familyInstructions, hasVerifiedSlip } from "./parts/verifiedSlip";
+import { Link, Navigate } from "react-router-dom";
 import { ErrorBox } from "../components/Layout";
 import { useSpeech } from "../components/Didi";
 import { SpeakerIcon } from "../components/icons";
 import { PATHS } from "../App";
-import { useT } from "../i18n";
+import { useLang, useT } from "../i18n";
 import { CLASS_INFO } from "../labels";
+import { useDrafts } from "../drafts";
+import { pending } from "../visitSync";
 import { useVisit } from "../useVisit";
 
 const S = {
@@ -13,44 +19,52 @@ const S = {
     loading: "लोड हो रहा है...",
     play: "सुनिए",
     again: "फिर से सुनें",
-    playing: "आवाज़ चल रही है",
-    careT: "देखभाल कैसे करें",
     back: "पीछे",
-    sending: "रिपोर्ट डॉक्टर को भेजी जा रही है...",
-    seen: "डॉक्टर ने आपके बच्चे की रिपोर्ट देख ली",
-    qr: "अपने फ़ोन पर फिर से सुनने के लिए स्कैन करें",
+    stop: "आवाज़ रोकें", care: "देखभाल कैसे करें", where: "कहाँ जाएँ", due: "अगली जाँच",
+    failed: "हिन्दी की आवाज़ उपलब्ध नहीं है। कृपया नीचे की बातें पढ़कर सुनाएँ।",
+    missing: "निर्देश उपलब्ध नहीं हैं। कृपया नर्स से पूछें।",
   },
   en: {
     loading: "Loading...",
     play: "Listen",
     again: "Hear again",
-    playing: "Voice is playing",
-    careT: "How to take care",
     back: "Back",
-    sending: "Sending the report to the doctor...",
-    seen: "The doctor has seen your child's report",
-    qr: "Scan to hear again on your phone",
+    stop: "Stop", care: "How to care for your child", where: "Where to go", due: "Follow-up",
+    failed: "English audio is unavailable. Please read the instructions aloud.",
+    missing: "English instructions are unavailable. Please ask the nurse to explain the care plan.",
   },
 };
 
 export default function MotherMode() {
+  const { lang, setLang } = useLang();
   const t = useT(S);
-  const { visitId, visit, error } = useVisit();
-  const { say, stop, talking } = useSpeech();
+  const [played, setPlayed] = useState(false);
+  const { visitId, visit, error, reload } = useVisit();
+  const { say, stop, talking, failed } = useSpeech();
 
+  const { drafts, broken } = useDrafts();
+  const draft = drafts[visitId];
+  if (broken.includes(visitId) || (draft && pending(draft))) return <Navigate to={PATHS.result(visitId)} replace />;
   if (error && !visit)
     return (
       <div style={{ padding: 24 }}>
         <ErrorBox error={error} />
       </div>
     );
+  if (visit && (!visit.assessment || !visit.rules)) return <Navigate to={PATHS.result(visitId)} replace />;
   if (!visit?.assessment || !visit.rules) return <p role="status" style={{ padding: 24 }}>{t.loading}</p>;
+  // No instructions were written: the nurse retries on the result screen. Never show substitute text.
+  const copy = familyInstructions(visit.assessment, lang);
+  if (!hasVerifiedSlip(visit.assessment)) return <Navigate to={PATHS.result(visitId)} replace />;
 
-  const { familyHi, careHi } = visit.assessment;
+  const family = copy?.family ?? [];
+  const care = copy?.care ?? [];
   const info = CLASS_INFO[visit.rules.riskClass];
-  const audioUrl = visit.outputs?.audioUrl;
-  const spoken = [...familyHi, ...careHi].join(" ");
-  const seen = visit.referral && visit.referral.status !== "SENT";
+  const routingIssue = visit.referralRouting === "UNRESOLVED" || (info.refer && !visit.referral);
+  // The pre-generated recording is Hindi. English playback must use the verified English text.
+  const audioUrl = lang === "hi" && !routingIssue ? visit.outputs?.audioUrl : undefined;
+  const instructions = [...family, ...care].join(" ").trim();
+  const spoken = routingIssue ? [unresolved[lang], instructions].join(" ").trim() : instructions;
 
   return (
     <div style={{ minHeight: "100vh", display: "flex", flexDirection: "column", background: "#FFF8EC" }}>
@@ -60,30 +74,38 @@ export default function MotherMode() {
           <Link className="btn sec" to={PATHS.result(visitId)} style={{ minHeight: 60 }}>
             {t.back}
           </Link>
+          <button type="button" className="btn sec" onClick={() => {
+            stop();
+            setPlayed(false);
+            setLang(lang === "hi" ? "en" : "hi");
+          }}>{lang === "hi" ? "English" : "हिन्दी"}</button>
           <button
             type="button"
             className="btn tl"
             style={{ minHeight: 76, fontSize: 28, padding: "0 32px" }}
-            onClick={() => (talking ? stop() : say(spoken, audioUrl))}
+            disabled={!instructions} onClick={() => { if (talking) stop(); else { setPlayed(true); say(spoken, audioUrl, lang); } }}
           >
             <SpeakerIcon />
-            <span>{talking ? t.playing : t.play}</span>
+            <span>{talking ? t.stop : played ? t.again : t.play}</span>
           </button>
         </div>
 
-        <section lang="hi" aria-label={info.hi} style={{ display: "flex", flexDirection: "column", gap: 20 }}>
-          {familyHi.map((line, i) => (
+        {routingIssue && <div role="alert" className="err">{unresolved[lang]}</div>}
+        {!instructions && <p role="alert">{t.missing}</p>}
+        {played && failed && <p role="alert">{t.failed}</p>}
+        <section lang={lang} aria-label={info[lang]} style={{ display: "flex", flexDirection: "column", gap: 20 }}>
+          {family.map((line, i) => (
             <p key={i} style={{ margin: 0, fontSize: 44, lineHeight: 1.4, fontWeight: 700 }}>
               {line}
             </p>
           ))}
         </section>
 
-        {careHi.length > 0 && (
-          <section lang="hi" className="card" style={{ display: "flex", flexDirection: "column", gap: 16, borderColor: info.bg, borderWidth: 4 }}>
-            <h2 style={{ fontSize: 40 }}>{t.careT}</h2>
+        {care.length > 0 && (
+          <section lang={lang} className="card" style={{ display: "flex", flexDirection: "column", gap: 16, borderColor: info.bg, borderWidth: 4 }}>
+            <h2 style={{ fontSize: 40 }}>{t.care}</h2>
             <ol style={{ margin: 0, paddingLeft: 40, display: "flex", flexDirection: "column", gap: 14 }}>
-              {careHi.map((line, i) => (
+              {care.map((line, i) => (
                 <li key={i} style={{ fontSize: 36, lineHeight: 1.4, fontWeight: 600 }}>
                   {line}
                 </li>
@@ -92,14 +114,10 @@ export default function MotherMode() {
           </section>
         )}
 
-        {visit.referral && (
-          <div
-            role="status"
-            style={{ padding: "12px 18px", borderRadius: 16, fontSize: 22, fontWeight: 700, background: seen ? "#E3F4E8" : "#FFF0B8", color: seen ? "#124D29" : "#5A3A00" }}
-          >
-            {seen ? t.seen : t.sending}
-          </div>
-        )}
+        {!routingIssue && visit.display?.toFacilityName && <h2>{t.where} · {visit.display.toFacilityName}</h2>}
+        {visit.followUp?.dueDate && !visit.followUp.doneAt && <h2>{t.due} · {visit.followUp.dueDate}</h2>}
+        <ErrorBox error={error} />
+        {copy && <SlipQr outputs={visit.outputs} refresh={reload} language={lang} />}
       </main>
     </div>
   );

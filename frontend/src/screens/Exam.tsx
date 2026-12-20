@@ -1,7 +1,6 @@
 // 5-8 Exam steps: count -> number -> picture -> ask, then Review (ui/StepCount, StepNumber, StepPicture, StepAsk).
 import { useCallback, useState } from "react";
 import { Link, Navigate, useParams } from "react-router-dom";
-import { api } from "../api/client";
 import type { FindingSource } from "../api/types";
 import { Didi } from "../components/Didi";
 import { ErrorBox, Layout } from "../components/Layout";
@@ -21,7 +20,7 @@ const S = {
     review: "समीक्षा",
     loading: "लोड हो रहा है...",
     didi_count: "{name} की छाती देखिए। हर साँस पर एक बार दबाइए। मैं 60 सेकंड गिनूँगी।",
-    didi_number: "मशीन की स्क्रीन देखिए और नंबर बताइए, या मशीन से सीधे पढ़वाइए।",
+    didi_number: "मशीन की स्क्रीन पर जो नंबर दिखे, वही दर्ज करें।",
     didi_picture: "{name} जब साँस अंदर ले, तब निचली छाती देखिए। क्या वह अंदर खिंचती है?",
     didi_ask: "एक-एक सवाल माँ से पूछिए, फिर उसका जवाब दबाइए।",
   },
@@ -32,7 +31,7 @@ const S = {
     review: "Review",
     loading: "Loading...",
     didi_count: "Watch {name}'s chest. Tap once for every breath. I will time 60 seconds.",
-    didi_number: "Look at the device screen and tell me the numbers, or read straight from the device.",
+    didi_number: "Enter each reading exactly as shown on the device.",
     didi_picture: "When {name} breathes in, look at the lower chest. Does it pull in?",
     didi_ask: "Ask the mother one question at a time, then tap her answer.",
   },
@@ -48,22 +47,25 @@ export default function Exam() {
   const t = useT(S);
   const { lang } = useLang();
   const { step } = useParams();
-  const { visitId, visit, setVisit, child, error } = useVisit();
+  const { visitId, visit, setVisit, child, error, saveFinding } = useVisit();
+  const [countActive, setCountActive] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<unknown>(null);
-  const [askLine, setAskLine] = useState<string | null>(null);
+  const [askLine, setAskLine] = useState<{ lang: string; text: string } | null>(null);
 
   const save = useCallback(
     async (field: string, value: number | boolean, source: FindingSource) => {
+      setSaving(true);
       try {
-        const v = await api.setFinding(visitId, field, value, source);
+        const v = await saveFinding(field, value, source);
         setVisit(v);
         setSaveError(null);
       } catch (e) {
         setSaveError(e);
         throw e;
-      }
+      } finally { setSaving(false); }
     },
-    [visitId, setVisit],
+    [saveFinding, setVisit],
   );
 
   const idx = step ? STEPS.indexOf(step as Step) : 0;
@@ -79,12 +81,14 @@ export default function Exam() {
     );
   }
 
-  const name = childName(child, lang);
+  if (visit.status === "ABANDONED") return <Navigate to={PATHS.find} replace />;
+  if (visit.status === "ASSESSED" || visit.status === "CLOSED") return <Navigate to={PATHS.result(visitId)} replace />;
+  const name = childName(child, lang) || visit.display?.childName || "";
   const goBack = idx === 0 ? PATHS.talk(visitId) : PATHS.exam(visitId, STEPS[idx - 1]);
   const goNext = idx === STEPS.length - 1 ? PATHS.review(visitId) : PATHS.exam(visitId, STEPS[idx + 1]);
   const pct = Math.round(((idx + 1) / STEPS.length) * 100);
   const stepText = fmt(t.step, { n: idx + 1, total: STEPS.length });
-  const line = cur === "ask" ? (askLine ?? t.didi_ask) : fmt(t[`didi_${cur}`], { name });
+  const line = cur === "ask" ? (askLine?.lang === lang ? askLine.text : t.didi_ask) : fmt(t[`didi_${cur}`], { name });
   const props = { visit, name, save };
 
   return (
@@ -98,11 +102,13 @@ export default function Exam() {
         </div>
       </div>
       <ErrorBox error={saveError} />
-      {cur === "count" && <CountStep {...props} />}
-      {cur === "number" && <NumberStep {...props} />}
-      {cur === "picture" && <PictureStep {...props} />}
-      {cur === "ask" && <AskStep {...props} onFocusFact={setAskLine} />}
-      <div className="navrow">
+      <fieldset key={visitId} disabled={saving} style={{ border: 0, margin: 0, padding: 0, minWidth: 0 }}>
+        {cur === "count" && <CountStep {...props} onActive={setCountActive} />}
+        {cur === "number" && <NumberStep {...props} />}
+        {cur === "picture" && <PictureStep {...props} />}
+        {cur === "ask" && <AskStep {...props} onFocusFact={(text) => setAskLine({ lang, text })} />}
+      </fieldset>
+      {!saving && !countActive && <div className="navrow">
         <Link className="btn sec" to={goBack}>
           <Arrow d="M19 12H5M11 6l-6 6 6 6" />
           <span>{t.back}</span>
@@ -111,7 +117,7 @@ export default function Exam() {
           <span>{idx === STEPS.length - 1 ? t.review : t.next}</span>
           <Arrow d="M5 12h14M13 6l6 6-6 6" />
         </Link>
-      </div>
+      </div>}
     </Layout>
   );
 }

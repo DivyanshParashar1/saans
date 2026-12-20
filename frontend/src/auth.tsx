@@ -5,6 +5,8 @@ import { createContext, useCallback, useContext, useEffect, useState, type React
 import { Navigate, useLocation } from "react-router-dom";
 import { api, getDevWorker, setAuthToken, setDevWorker, setUnauthorizedHandler } from "./api/client";
 import { AUTH_MODE, clearSession, loadSession, saveSession, signInWithPin } from "./api/cognito";
+import { openDrafts } from "./drafts";
+import { expiredSession, installIdleLock } from "./idle";
 import type { Me } from "./api/types";
 
 export const DEV_WORKERS = [
@@ -38,6 +40,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setDevWorker(null);
     setAuthToken(null);
     clearSession();
+    void openDrafts();
+    window.speechSynthesis?.cancel();
     setMe(null);
   }, []);
 
@@ -46,6 +50,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setError(null);
     try {
       const m = await api.me();
+      await openDrafts(["MO","DOCTOR"].includes(m.worker.role) ? undefined : m.worker.workerId);
       setMe(m);
       return m;
     } catch (e) {
@@ -84,12 +89,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [forget]);
 
   useEffect(() => {
+    if (me) return installIdleLock(() => { forget(); setExpired(true); });
+  }, [me, forget]);
+
+  useEffect(() => {
     if (AUTH_MODE === "cognito") {
       setUnauthorizedHandler(() => {
         forget();
         setExpired(true);
       });
-      if (saved) {
+      if (saved && expiredSession()) {
+        forget(); setExpired(true); setLoading(false);
+      } else if (saved) {
         setAuthToken(saved.idToken);
         load().catch(() => {});
       }
@@ -118,6 +129,7 @@ export function RequireAuth({ children, role }: { children: ReactNode; role?: "M
   const where = useLocation();
   if (loading) return null;
   if (!me) return <Navigate to="/" replace state={{ from: where.pathname }} />;
-  if (role && me.worker.role !== role) return <Navigate to="/find" replace />;
+  if (role && !["MO","DOCTOR"].includes(me.worker.role)) return <Navigate to="/find" replace />;
+  if (!role && ["MO","DOCTOR"].includes(me.worker.role)) return <Navigate to="/board" replace />;
   return <>{children}</>;
 }

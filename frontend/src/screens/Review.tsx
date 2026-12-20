@@ -1,8 +1,9 @@
 // 9 Review: every fact with its value and source, unanswered ones highlighted, then "Check" (ui/Review.dc.html).
 import { useEffect, useRef, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, Navigate, useNavigate } from "react-router-dom";
 import { api, ApiError } from "../api/client";
-import type { FindingSource, Suggestion } from "../api/types";
+import { useConfirmed } from "./parts/useConfirmed";
+import type { FindingSource } from "../api/types";
 import { Didi } from "../components/Didi";
 import { ErrorBox, Layout } from "../components/Layout";
 import { fmt, useLang, useT } from "../i18n";
@@ -67,7 +68,7 @@ export default function Review() {
   const t = useT(S);
   const { lang } = useLang();
   const nav = useNavigate();
-  const { visitId, visit, setVisit, child, error } = useVisit();
+  const { visitId, visit, setVisit, child, error, saveFinding, sync, reload } = useVisit();
   const [err, setErr] = useState<unknown>(null);
   const [missing, setMissing] = useState<string[] | null>(null);
   const missingRef = useRef<HTMLElement>(null);
@@ -78,21 +79,8 @@ export default function Review() {
     missingRef.current?.focus?.({ preventScroll: true });
   }, [missing]);
   const [busy, setBusy] = useState(false);
-  const [understood, setUnderstood] = useState<Suggestion[]>([]);
-  // what the mother confirmed to Didi's read-backs
-  useEffect(() => {
-    if (!visitId) return;
-    let live = true;
-    Promise.resolve()
-      .then(() => api.events(visitId, "SUGGESTION"))
-      .then((ev) => {
-        if (live) setUnderstood((ev as Suggestion[]).filter((s) => s.status === "CONFIRMED" && s.decidedBy === "caregiver:readback"));
-      })
-      .catch(() => {});
-    return () => {
-      live = false;
-    };
-  }, [visitId]);
+  const [saving, setSaving] = useState(false);
+  const confirmed = useConfirmed(visit).filter((s) => s.decidedBy === "caregiver:readback");
 
   if (!visit) {
     return (
@@ -103,25 +91,31 @@ export default function Review() {
     );
   }
 
-  const name = childName(child, lang);
+  if (visit.status === "ABANDONED") return <Navigate to={PATHS.find} replace />;
+  if (visit.status === "ASSESSED" || visit.status === "CLOSED") return <Navigate to={PATHS.result(visitId)} replace />;
+  const name = childName(child, lang) || visit.display?.childName || "";
   const save = async (field: string, value: number | boolean, source: FindingSource) => {
+    setSaving(true);
     try {
-      setVisit(await api.setFinding(visitId, field, value, source));
+      setVisit(await saveFinding(field, value, source));
+      setMissing((fields) => fields?.filter((key) => key !== field) ?? null);
       setErr(null);
     } catch (e) {
       setErr(e);
       throw e;
-    }
+    } finally { setSaving(false); }
   };
 
   const check = async () => {
     setBusy(true);
     setErr(null);
     try {
-      const v = await api.assess(visitId);
+      const synced = await sync(true);
+      const v = await api.assess(visitId, synced.version);
       setVisit(v);
       nav(PATHS.result(visitId));
     } catch (e) {
+      if (e instanceof ApiError && e.status === 409) await reload();
       setErr(e);
       setMissing(e instanceof ApiError && e.missing.length ? e.missing : null);
     } finally {
@@ -132,8 +126,8 @@ export default function Review() {
   const groups = factGroups(visit.ageMonths);
   const shown = new Set(groups.flatMap((g) => g.keys));
   const unanswered = [...shown].filter((k) => !findingFor(visit.findings, k));
-  // facts the backend refused on, plus any still listed missing by intake, that are still empty
-  const stillMissing = missing ? missing.filter((k) => !findingFor(visit.findings, k)) : [];
+  // A stored reading from an older app can itself be invalid. Keep it visible until corrected.
+  const stillMissing = missing ?? [];
 
   return (
     <Layout aside={<Didi line={fmt(t.didi, { name })} />}>
@@ -149,14 +143,14 @@ export default function Review() {
         )}
       </div>
       <ErrorBox error={err} />
-      {understood.length > 0 && (
+      {confirmed.length > 0 && (
         <section className="card" aria-label={t.undTitle} data-testid="didi-understood" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
           <h2 style={{ fontSize: 28 }}>{t.undTitle}</h2>
           <p style={{ margin: 0 }} className="muted">
             {t.undSub}
           </p>
           <ul style={{ margin: 0, paddingLeft: 24, display: "flex", flexDirection: "column", gap: 6, fontSize: 22, fontWeight: 600 }}>
-            {understood.map((s) => (
+            {confirmed.map((s) => (
               <li key={s.eventId}>
                 {factLabel(s.label, lang)}: {typeof s.value === "number" ? `${s.value} ${t.days}` : s.value ? t.yes : t.no}
                 {s.quote && <span className="muted"> — “{s.quote}”</span>}
@@ -165,25 +159,27 @@ export default function Review() {
           </ul>
         </section>
       )}
-      {missing && (
-        <section ref={missingRef} tabIndex={-1} className="card" role="region" aria-label={t.missingTitle} style={{ display: "flex", flexDirection: "column", gap: 14, border: "3px solid #D99A2B", background: "#FFFBF0" }}>
-          <h2 style={{ fontSize: 28 }}>{t.missingTitle}</h2>
-          <p style={{ margin: 0 }} className="muted">
-            {stillMissing.length ? t.missingSub : t.allAnswered}
-          </p>
-          {stillMissing.map((k) => (
-            <ReviewFactRow key={k} label={k} visit={visit} save={save} />
-          ))}
-        </section>
-      )}
-      {groups.map((g) => (
-        <section key={g.id} className="card" aria-label={t[`g_${g.id}`]} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-          <h2 style={{ fontSize: 28 }}>{t[`g_${g.id}`]}</h2>
-          {g.keys.map((k) => (
-            <ReviewFactRow key={k} label={k} visit={visit} save={save} />
-          ))}
-        </section>
-      ))}
+      <fieldset disabled={saving || busy} style={{ display: "grid", gap: 16, minWidth: 0, padding: 0, border: 0, margin: 0 }}>
+        {missing && (
+          <section ref={missingRef} tabIndex={-1} className="card" role="region" aria-label={t.missingTitle} style={{ display: "flex", flexDirection: "column", gap: 14, border: "3px solid #D99A2B", background: "#FFFBF0" }}>
+            <h2 style={{ fontSize: 28 }}>{t.missingTitle}</h2>
+            <p style={{ margin: 0 }} className="muted">
+              {stillMissing.length ? t.missingSub : t.allAnswered}
+            </p>
+            {stillMissing.map((k) => (
+              <ReviewFactRow key={k} label={k} visit={visit} save={save} />
+            ))}
+          </section>
+        )}
+        {groups.map((g) => (
+          <section key={g.id} className="card" aria-label={t[`g_${g.id}`]} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+            <h2 style={{ fontSize: 28 }}>{t[`g_${g.id}`]}</h2>
+            {g.keys.filter((k) => !stillMissing.includes(k)).map((k) => (
+              <ReviewFactRow key={k} label={k} visit={visit} save={save} />
+            ))}
+          </section>
+        ))}
+      </fieldset>
       <div className="navrow">
         <Link className="btn sec" to={PATHS.exam(visitId, "ask")}>
           <svg aria-hidden="true" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -191,7 +187,7 @@ export default function Review() {
           </svg>
           <span>{t.back}</span>
         </Link>
-        <button type="button" className="btn pri" style={{ minHeight: 76, fontSize: 30, padding: "0 48px" }} disabled={busy} onClick={check}>
+        <button type="button" className="btn pri" style={{ minHeight: 76, fontSize: 30, padding: "0 48px" }} disabled={busy || saving} onClick={check}>
           <span>{busy ? t.checking : t.check}</span>
         </button>
       </div>

@@ -93,6 +93,8 @@ export interface Child {
     visitCount: number;
     lastVisitDate?: string;
     lastRiskClass?: RiskClass;
+    lastClass?: RiskClass;
+    lastVisitAt?: Iso;
     admissions: number;
     episodes12M: Record<string, number>;
     recent: HistoryVisit[];
@@ -134,6 +136,7 @@ export interface FiredRule {
 }
 
 export interface Rules {
+  cautionReason?: string;
   riskClass: RiskClass;
   firedRules: FiredRule[];
   discussWithMo: boolean;
@@ -146,18 +149,32 @@ export interface Assessment {
   moNote: string;
   familyHi: string[];
   careHi: string[];
+  /** Earlier slips have no independently validated English instructions. */
+  familyEn?: string[];
+  careEn?: string[];
   escalations: { code: string; reasonEn: string }[];
   modelId?: string;
   promptVersion?: string;
+  /** legacy records only: template text is never used */
   fallbackUsed: boolean;
+  guardrail?: { action: string; blocked?: string[] } | null;
   latencyMs?: number;
-  /** MedGemma's advisory opinion; null when it was unavailable. The rules engine still decides. */
+  /** MedGemma's advisory opinion, when ``clinicalStatus`` is "ok". The rules engine still decides. */
   clinicalOpinion?: ClinicalOpinion | null;
   /** the chat model that wrote the slip text */
   writerModelId?: string;
+  /** "failed": the model wrote no slip (all text fields empty); "not_applicable": child outside the protocol */
+  slipStatus?: "ok" | "failed" | "not_applicable";
+  slipError?: string;
+  /** MedGemma straight from SageMaker */
+  clinicalStatus?: "ok" | "not_connected" | "failed";
+  clinicalError?: string;
+  /** the family audio / QR page failed; retry with api.retrySlip */
+  outputsError?: string;
 }
 
 export interface ClinicalOpinion {
+  predictedRisk?: string | null;
   probableCondition: string;
   reasoning: string;
   precautions: string[];
@@ -210,6 +227,7 @@ export interface VisitDisplay {
 }
 
 export interface Visit {
+  referralRouting?: "UNRESOLVED";
   visitId: string;
   childId: string;
   caregiverId: string;
@@ -286,10 +304,14 @@ export type TalkLanguage = "en" | "hi";
 
 /** POST /visits/{id}/talk (docs/VOICE_MODE.md). No text and no audio opens the conversation. */
 export interface TalkRequest {
+  expectedVersion?: number;
+  replyAudio?: boolean;
   text?: string;
   /** 16 kHz mono 16-bit WAV, max 30 s */
   audioBase64?: string;
   language?: TalkLanguage;
+  /** The exact Didi turn whose audio completed naturally in the foreground. */
+  heardEventId?: string;
   /** Didi's last turn was cut off after this many characters */
   interrupted?: { eventId: string; playedChars: number };
 }
@@ -314,5 +336,50 @@ export interface TalkResponse {
   missing: string[];
   done: boolean;
   timings?: { sttMs?: number; chatMs?: number; ttsMs?: number; totalMs?: number };
-  error: null | "speech_unavailable" | "chat_unavailable";
+  /** a failed model turn is an HTTP error (CHAT_UNAVAILABLE, CHAT_REPLY_REJECTED, READBACK_REJECTED) */
+  error: null | "speech_unavailable";
+  /** why Didi's server voice is missing, when it was asked for */
+  replyAudioError?: string | null;
 }
+
+export interface BoardSummary {
+  visitId: string;
+  version: number;
+  ageMonths: number;
+  display: Pick<VisitDisplay, "childName" | "childNameHi" | "fromFacilityName">;
+  rules?: Pick<Rules, "riskClass">;
+  referral: Pick<Referral, "status" | "referredAt" | "receivedAt">;
+  moReview?: Pick<MoReview, "reviewedAt">;
+}
+
+export interface DistrictReport {
+  state: string;
+  district: string;
+  days: number;
+  startDate: string;
+  endDate: string;
+  facilityCount: number;
+  reportingFacilities: number;
+  visits: number;
+  children: number;
+  previousVisits: number;
+  previousReferrals?: number;
+  unresolved?: number;
+  classes: Record<RiskClass, number>;
+  trend: { date: string; visits: number; referrals: number }[];
+  referrals: number;
+  arrived: number;
+  pending: number;
+  reviewed: number;
+  followUpsDue: number;
+  followUpsDone: number;
+  overdue: number;
+  villages: { name: string; children: number; visits: number }[];
+  unmappedVisits: number;
+}
+
+export type FollowUpSummary = Pick<BoardSummary, "visitId" | "version" | "ageMonths" | "display" | "rules"> & {
+  visitDate: string;
+  followUp: FollowUp;
+};
+export type FollowUpReceipt = Pick<FollowUpSummary, "visitId" | "version" | "followUp">;

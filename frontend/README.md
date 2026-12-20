@@ -1,4 +1,4 @@
-# Saans Check web app
+# Saans · साँस web app
 
 React + TypeScript + Vite. Built from the 13-screen prototype in `ui/*.dc.html` (kept out of git; same look,
 strings and layout). Talks to the backend in `backend/` (contract: `docs/API.md`).
@@ -10,7 +10,7 @@ npm test        # vitest
 npm run build   # typecheck + production build
 ```
 
-Demo sign-in: **Sister Sunita (ANM)** for the visit flow, **Dr Mehta (MO)** for the PHC board. Demo mother's
+[Public demo sign-in details](../README.md#demo-sign-in) are also shown in the hosted app. Use **Sister Sunita (ANM)** for the visit flow, **Dr Mehta (MO)** for the PHC board. Demo mother's
 phone: **9833333333** (children Aarav and Diya).
 
 ## Shared code (the shell): use it, don't fork it
@@ -22,7 +22,7 @@ phone: **9833333333** (children Aarav and Diya).
 | `src/i18n.tsx` | `useT(S)` with per-screen `S = { hi: {...}, en: {...} }`, `useLang()`, `fmt()` |
 | `src/labels.ts` | Hindi/English names for every protocol fact (`FACTS`), `findingFor()`, `CLASS_INFO` colours |
 | `src/components/Layout.tsx` | Top bar + content column + safety banner; `aside` prop for the Didi panel; `ErrorBox` |
-| `src/components/Didi.tsx` | Saans Didi panel; speaks Polly audio from a URL, else the browser's Hindi voice; `useSpeech()` |
+| `src/components/Didi.tsx` | Saans Didi panel; plays the selected native voice or Amazon Polly; `useSpeech()` |
 | `src/components/icons.tsx` | Logo, person, speaker, mic, Didi figure (from the prototype) |
 | `src/audio/recorder.ts` | Mic to 16 kHz mono WAV base64 for `api.intakeAudio` |
 | `src/useVisit.ts` | Load the visit from the `:visitId` route param; `childName()` |
@@ -44,3 +44,15 @@ phone: **9833333333** (children Aarav and Diya).
 - **Errors visible.** Show `ApiError.message` in `ErrorBox`; keep the user's input.
 - **Accessible.** Real `<button>`s, labels on inputs, `role="status"` for live text, focus outlines kept.
 - **Tests.** Each screen gets at least one vitest + Testing Library test with `api` mocked from the fixtures.
+
+## Backup workflow
+
+Use the same API stage and Cognito pool as the phone. Update the API first. The doctor board now returns a short summary for each referral and loads the details on selection. The nurse can open history, resume visits, update consent, record follow-ups and correct answers before assessment. The doctor can compare 7-day and 30-day district reports.
+
+- An open exam can continue through a connection loss. Saved answers and unsent typed replies use per-worker encrypted IndexedDB storage on this browser. Storage requires HTTPS or localhost and browser storage permission. The key is local to the browser profile. Use a trusted device and avoid opening the same draft in multiple tabs.
+- Sign in again as the same worker to resume. The web app requires a connection for a cold start, sign-in, conversation, assessment and doctor actions. Local drafts do not transfer between devices. Check the warning strip if storage fails. Clearing browser data removes unsent work.
+- On review, check each changed value against the server. Choose which value to keep for conflicting fields. A completed server visit cannot be overwritten. Discarding a local copy never deletes the server visit.
+- Both clients sign out after five minutes idle or one minute away. Browser voice support depends on the installed language packs. Voice settings default to on-device recognition and playback. Turn on Gnani Prisma for speech recognition and Amazon Polly for playback independently. The browser remembers both switches. With Gnani off, the browser never uploads microphone recordings. Typing always remains an option.
+- If the referral destination is unresolved, the result and handover explain that no referral was sent. The district report separates these visits from arrivals awaiting confirmation.
+
+For a synthetic check, sign in as Sunita, open Diya, type a Hindi reply, switch to a different tab for a minute and sign in again. Resume the draft, clear or send the reply, start the exam and disconnect. Record a measurement and a negative finding. Restore connectivity, review, submit and confirm the result. Open the same referral as Dr Mehta, record arrival, and refresh district totals.

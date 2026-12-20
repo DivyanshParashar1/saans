@@ -1,97 +1,216 @@
+<p align="center">
+  <img src="frontend/public/saans.svg" width="88" height="88" alt="Saans logo">
+</p>
+
 # Saans · साँस
 
-Decision support for India's auxiliary nurse-midwives (ANMs) when a child under 5 comes in with cough or difficult
-breathing. The mother speaks to **Saans Didi** in Hindi; the nurse counts breaths and takes readings; the
-protocol engine assigns referral, treatment or home care. The configured chat model writes Hindi and English family instructions. MedGemma can provide an advisory opinion. Referrals appear on the PHC doctor’s board.
+**Hindi and English decision support for nurses assessing children under five with a cough or difficulty breathing.**
 
-> Decision support only. The final decision is the health worker's or doctor's. All data in the demo is made up.
+At a village sub-centre, a caregiver describes what happened overnight. The nurse counts breaths, takes readings and checks each reported sign. If the visit results in a referral, the medical officer at the primary health centre (PHC) can see the findings, acknowledge arrival and record the outcome. The family can hear the instructions in their own language.
 
-## Try it
+Saans connects those steps in one visit. **A Python rules engine assigns the protocol category.** Saans Didi helps collect the history, and the nurse can see which rules fired and where each finding came from.
 
-**Android** · [Kotlin client and device checklist](mobile/README.md). Use Android 12+ with offline Hindi speech packs. The source targets the production API in Sydney.
+[Try the web demo](https://main.d2wkfa7n9aq2s.amplifyapp.com/) · [Android builds](#android-builds) · [Demo sign-in](#demo-sign-in) · [Architecture](#architecture) · [Run locally](#run-locally) · [Evaluation](#evaluation)
 
-**Web fallback** · https://main.d2wkfa7n9aq2s.amplifyapp.com
+> **Prototype for WeMakeDevs × AWS Winter Hacks.** Use synthetic data only. The demo accounts are shared, and other users can view or change their records. The results below measure software behavior on synthetic cases. Clinical decisions remain with the health worker or doctor.
 
-**Local regression** · [60 synthetic cases](backend/eval/results.md) with a simulated worker and fake model. Live endpoint and device verification are separate.
+## Android builds
 
-### Demo sign-in
+Both signed APKs require Android 12 or newer. They have separate package IDs, so you can install both on the same phone. On GitHub, open the APK link and choose **Download raw file**.
 
-These shared accounts are public. Use only synthetic data. Anyone with these details can view and change demo records.
+| Build | Package | When to use it |
+| --- | --- | --- |
+| [Saans Demo](apks/Saans-1.0-Demo-Recording.apk) | `org.saans.check.demo` | Try the sample visit or record a walkthrough. The app displays the demo sign-in details and allows screen capture. |
+| [Saans 1.0 production](apks/Saans-1.0-release.apk) | `org.saans.check` | Use the standard release with screen capture blocked and demo credentials hidden. |
 
-| Sign in as | Role | Mobile number | PIN |
-|---|---|---|---|
-| Sister Sunita | Nurse (ANM), Rampur Sub-Centre | `9811111111` | `1460` |
-| Dr Mehta | Doctor (MO), Sadar PHC | `9822222222` | `4501` |
+The production label identifies the Android build configuration. Both builds use the hosted service. The demo package does **not** isolate records in a separate database.
 
-Start as the nurse. On **Find child**, enter **`9833333333`** to find Kavita and her children Aarav and Diya.
-This is a family lookup number. No family PIN is needed. Sign out and use the doctor account to review referrals.
+## Demo sign-in
 
-Disable these accounts or rotate their PINs after judging. Remove the demo hints before using any real records.
+Use these accounts in the hosted [web app](https://main.d2wkfa7n9aq2s.amplifyapp.com/) or Android demo. Start with the nurse.
 
-### A 3-minute walkthrough (the Diya case)
+| Account | Facility | Mobile number | PIN |
+| --- | --- | --- | --- |
+| Sister Sunita · Auxiliary nurse-midwife (ANM) | Rampur Sub-Centre | `9811111111` | `1460` |
+| Dr Mehta · Medical officer (MO) | Sadar PHC | `9822222222` | `4501` |
 
-1. Sign in as Sunita. Find `9833333333`, check the caregiver and select Diya.
-2. Tap Speak and say “चार दिन से खाँसी है और कल रात झटके आए थे।” Confirm only accurate suggestions. Use the text box if needed.
-3. Complete the exam using the synthetic Diya readings. Review highlights unanswered questions. Check each answer before sync.
-4. Show the server classification, fired rules and warnings. Open mother mode and play the Hindi voice. Show the QR and the Android print preview. Finish the visit so history updates.
-5. Sign in as Dr Mehta. Match the referral, confirm arrival and submit the simulated review.
+**Family lookup** — Enter `9833333333` on **Find child** to find Kavita and her children, Aarav and Diya. This number needs no PIN.
 
-### What is switched on
+### Walk through Diya’s referral
 
-Both Android and web save two independent preferences under **Voice settings**. New installations start with on-device speech recognition and playback. Enable **Gnani** to send spoken answers for cloud transcription. Enable **Amazon Polly** to have Kajal read replies aloud. Either switch works on its own. If a provider is unavailable, the app reports the issue. You can type or change the setting.
+This [automated visit test](backend/tests/api/test_android_workflow.py) supplies the example observations and expected result.
 
-Select **New family** immediately after nurse sign-in, or enter a mobile number to find an existing family. **Show to mother** uses the selected language for text and playback.
+1. **Find Diya.** Sign in as Sunita, search for Kavita and select eight-month-old Diya. Check the child’s identity and the consent screen before starting.
+2. **Tell Didi what happened.** Tap **Speak** or type “चार दिन से खाँसी है और कल रात झटके आए थे।” The caregiver reports four days of coughing and an episode of fits last night. Review each suggestion. Confirm only what the caregiver said and fill in anything Didi missed.
+3. **Record the simulated exam.** Use 56 breaths in one minute, SpO₂ of 93%, temperature of 38.4 °C and weight of 7.4 kg. In this example, convulsions are present, chest indrawing is absent and all remaining signs are absent. Answer each question explicitly.
+4. **Review and sync.** Select **Sync and assess**. Expect `REFER_NOW`. Both the danger-sign and fast-breathing rules fire. The result shows which rule took priority.
+5. **Explain the result.** When the verified slip is ready, open **Show to mother**, play the Hindi instructions, and inspect the QR code and print preview. Finish the visit to update the child’s history.
+6. **Check the handoff.** Sign out, sign in as Dr Mehta and find Diya on today’s board. Open the referral, acknowledge arrival and submit a simulated review. The doctor’s outcome becomes part of Diya’s history.
 
-The fine-tuned MedGemma endpoint receives a compact record of measurements, confirmed signs and known conditions. The protocol result is withheld. The API compares the prediction with the protocol and flags disagreements for the worker. The protocol remains authoritative. Verify live status before a demo and stop paid endpoints after use.
+### Voice and connectivity
 
-## How it works
+Open **Voice settings** to choose recognition and playback independently. Both cloud switches start off on a fresh installation.
 
-The phone sends the transcript to the talking agent and saves exam answers in an encrypted draft. Didi reads back one transcript-supported finding at a time. The API records a voice confirmation only after matching playback and a clear answer. Nurses can also confirm or dismiss each suggestion. The API stores confirmed findings in DynamoDB. The Python rules engine assigns the class. The production configuration uses Qwen3 235B on Bedrock for Didi and the slip. The model writes the nurse explanation, doctor note and family instructions from the recorded facts. A rejected slip stays empty until a successful retry. The protocol result remains available. The doctor sees referrals on the board. A private S3 family page can include Polly audio. The consented de-identified pipeline feeds the S3 data lake and Athena.
+| Setting | Default | Cloud option |
+| --- | --- | --- |
+| Speech recognition | Device or browser recognition | Gnani Prisma transcribes audio sent through the API |
+| Read aloud | Installed voice | Amazon Polly reads the reply using Kajal |
 
-All on AWS, region ap-southeast-2 (Sydney): Amplify, API Gateway + Lambda, Cognito (phone + PIN), DynamoDB,
-SageMaker, Bedrock Guardrails, Polly, S3, KMS, Secrets Manager, Athena. More: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md),
-[docs/DATA_MODEL.md](docs/DATA_MODEL.md), [docs/API.md](docs/API.md), [docs/MODEL_OUTPUT_MATRIX.md](docs/MODEL_OUTPUT_MATRIX.md).
+For Android, install matching Hindi or English speech and voice packs. If recognition fails, type the reply. Local recognition still sends the transcript to the API for Didi’s next turn. Enable cloud speech only with permission.
 
-Run `cd backend && .venv/bin/python -m eval.talk_replay` to reproduce the [scripted conversation checks](backend/eval/talk-results.md). These use synthetic transcripts and mocked providers.
+**If the connection drops mid-exam**, Android keeps an encrypted draft on the phone. Reconnect, review the pending answers and sync. If another device changed the visit, compare both versions before continuing. Sign-in, lookup, Didi turns, assessment and the referral board require connectivity.
 
-## Run it locally (no AWS needed)
+## Architecture
 
-```bash
-# backend: in-memory demo data, fake model and fake speech-to-text
-cd backend && python3.11 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt   # once
-PORT=8000 .venv/bin/python -m saans.api.local
+The Kotlin and React clients share one API. The AWS deployment targets Sydney (`ap-southeast-2`). The API checks the worker’s role and facility before returning visit data.
 
-# web app (second terminal)
-cd frontend && npm install          # once
-VITE_AUTH=dev npm run dev           # http://localhost:5173 — pick Sister Sunita or Dr Mehta, no PIN locally
+```mermaid
+flowchart TD
+    A["Android · Kotlin and Compose"] --> G["API Gateway"]
+    W["Web · React on Amplify"] --> G
+    C["Cognito · phone and PIN"] -->|JWT validation| G
+    G --> L["Python API on Lambda"]
+    L --> R["Protocol rules in Lambda"]
+    L <-->|Visits and events| D[("DynamoDB")]
+    L --> M["Bedrock and SageMaker"]
+    L --> V["Gnani and Polly"]
+    L --> F["Private S3 family pages"]
+    D -->|Streams| P["Consent check and de-identification"]
+    P --> S["S3 training copies"]
+    S --> Q["Athena"]
 ```
 
-Tests: `cd backend && .venv/bin/python -m pytest -q` · `cd frontend && npm test` · `cd datagen && .venv/bin/python -m pytest -q`
+### How a conversation becomes a referral
 
-## Benchmark
+A caregiver’s sentence can contain several observations. Saans keeps the original words, proposed findings and confirmed answers separate. Only confirmed answers and recorded measurements enter the protocol.
 
-Hand-written evaluation cases go in `backend/eval/cases/` (format: [docs/EVAL.md](docs/EVAL.md)).
+```mermaid
+flowchart TD
+    T["Caregiver speech or text"] --> I["Didi · Qwen3 on Bedrock"]
+    I --> P["Suggestion with supporting words"]
+    P --> H{"Confirmed?"}
+    H -->|No or unclear| U["Dismiss, clarify or answer manually"]
+    H -->|Yes| F["Confirmed findings"]
+    U -->|Explicit answer| F
+    E["Nurse measurements"] --> F
+    F --> R["Python rules engine"]
+    F --> B["MedGemma on SageMaker"]
+    R --> K["Saved category and fired rules"]
+    K -->|Referral indicated| D["Receiving PHC board"]
+    K --> S["Qwen3 slip writer and validation"]
+    K --> X["Compare for worker review"]
+    B --> X
+    S -->|Accepted| A["Family instructions and doctor note"]
+```
+
+| Component | Responsibility | Boundary |
+| --- | --- | --- |
+| [Saans Didi](backend/saans/agents/talk.py) | Qwen3 235B on Amazon Bedrock asks follow-up questions and proposes findings with evidence from the transcript. | A voice confirmation requires a matching completed read-back and an unambiguous answer. An interrupted question stays pending. |
+| [Protocol engine](datagen/rules/engine.py) | Evaluates ordered rules and records every match. The highest-priority match sets the category. | Missing required answers block assessment. History can add a caution without lowering the category. |
+| [MedGemma advisory](backend/saans/agents/triage.py) | A fine-tuned MedGemma model receives structured observations and known conditions. It predicts a category, supporting fields and checks for review. | The prompt excludes identifiers and the protocol decision. A disagreement flags the case for review. The model cannot change the referral. |
+| [Slip writer](backend/saans/agents/assessment.py) | Qwen3 drafts the nurse explanation, doctor note and bilingual family instructions. Application validators and Bedrock Guardrails check the output. | A rejected slip stays unavailable. The nurse can retry it while the saved protocol result remains visible. |
+| [Referral workflow](backend/saans/api/routes.py) | Routes eligible visits to the configured facility and records receipt, review and follow-up. | An unresolved destination is flagged. The API only reports a sent referral when it can identify the receiving facility. |
+
+### Records and consent
+
+- **Visit record.** DynamoDB stores workers, facilities, families, consents, visits and events. Findings retain their source, such as a breath count, a manual reading or a confirmed suggestion. Version checks prevent silent overwrites.
+- **Family copy.** The [output service](backend/saans/outputs/speech.py) can publish a private S3 page with bilingual text and audio. The QR code carries a time-limited link. Anyone holding a valid link can open it.
+- **Training copy.** A [separate Lambda](backend/saans/pipeline/deidentify.py) processes changes to visits, events and consent. It checks permission for training before writing a de-identified copy to S3. Withdrawal removes the current copy from queries. Older object versions follow the bucket retention policy.
+
+See the [data model](docs/DATA_MODEL.md), [API routes](backend/saans/api/routes.py), [exam guides](docs/EXAM_GUIDES.md) and [infrastructure definitions](infra/api.yaml). The [original architecture brief](docs/ARCHITECTURE.md) records early design choices. The diagrams above describe the implemented model roles and failure behavior.
+
+## Run locally
+
+Use Python 3.11, Node.js 22.12 or newer and npm. Start both terminals in the repository root. The local web workflow uses an in-memory database and a scripted chat provider. It needs no AWS account.
+
+**Terminal 1 — API**
 
 ```bash
 cd backend
-.venv/bin/python -m eval.run --model fake                              # no AWS
-.venv/bin/python -m eval.run --model endpoint --endpoint saans-medgemma  # real MedGemma (endpoint must be running)
+python3.11 -m venv .venv
+.venv/bin/python -m pip install -r requirements-dev.txt
+CHAT_PROVIDER=fake MEDGEMMA_ENDPOINT= MEDGEMMA_OLLAMA_MODEL= PORT=8000 .venv/bin/python -m saans.api.local
 ```
 
-The run fails if a single expected referral is missed.
+**Terminal 2 — web client**
 
-## Deploy
+```bash
+cd frontend
+npm ci
+VITE_AUTH=dev VITE_API_URL=http://localhost:8000 npm run dev
+```
 
-See [infra/README.md](infra/README.md): `infra/deploy.sh` (API + Guardrail), `infra/seed_demo.py` (demo data and
-sign-in users), `infra/deploy-web.sh` (Amplify), `infra/use-model.sh` (swap in a fine-tuned MedGemma).
+Open [localhost:5173](http://localhost:5173) and choose Sunita or Dr Mehta without a PIN. Use the same family lookup number. Restarting the API resets the sample data. The scripted provider is useful for navigation and manual exam entry. Live speech services, model quality and verified cloud slips need separate testing.
 
-## Repository
+### Build Android from source
 
-| Folder | What |
-|---|---|
-| `mobile/` | Android client in Kotlin and Jetpack Compose, on-device speech and encrypted drafts |
-| `frontend/` | React + TypeScript web app (13 screens) |
-| `backend/` | API, agents, rules hookup, data access, speech, outputs; `backend/eval/` benchmark |
-| `datagen/` | Rules engine, prompts, safety filters, synthetic training-data generation on Bedrock |
-| `infra/` | CloudFormation / SAM, deploy scripts, SageMaker endpoint scripts, Athena |
-| `docs/` | Architecture, data model, API, model-output safety matrix, evaluation |
+Use JDK 17 and Android SDK 35 with Build Tools 35.0.0. Set `ANDROID_HOME` to your SDK path. The repository includes a Gradle bootstrap script for macOS and Linux.
+
+```bash
+cd mobile
+./gradlew :app:testDebugUnitTest :app:assembleDebug
+```
+
+The debug APK appears in `mobile/app/build/outputs/apk/debug/`. The [Android API client](mobile/app/src/main/java/org/saans/check/Api.kt) points to the hosted service independently of the web environment. See the [device checklist](mobile/README.md#physical-phone-acceptance-checklist) and [signed APK installer](mobile/phone/README.md).
+
+## Evaluation
+
+The three checks answer different questions. All use synthetic data.
+
+| Question | Result | What the test covers |
+| --- | --- | --- |
+| [Does the protocol return the expected category?](backend/eval/results.md) | **60/60** exact, including **34/34** referrals | A simulated worker supplies missing observations. The fake extractor found 59 of 92 expected facts before that step. |
+| [Can a conversation save an unsupported finding?](backend/eval/talk-results.md) | **22/22** scripted cases passed, **0** false confirmations | Mocked transcripts, playback interruptions, ambiguous replies and deliberately incorrect model suggestions. |
+| [How often did MedGemma agree with the protocol?](infra/README.md#medgemma-review-for-the-1500-case-run) | **192/200** categories matched (96%), including **120/120** referral cases | The SageMaker evaluation used a separate synthetic holdout after fine-tuning on 1,500 cases. Evidence matched in 188 cases and review checks in 155. |
+
+**How to read the scores.** In the 60-case local run, validators rejected four fake-model slips for mismatched readings. The classifications still matched. Check the per-case warnings in `results.jsonl` for rejected slips because the summary’s “model slip used” count includes them. The MedGemma comparison measures agreement with the software rules. None of these tests establishes clinical accuracy or real-world speech performance.
+
+### Reproduce the local checks
+
+Run from the repository root after the local setup. The first test follows Diya from Hindi intake through the doctor’s review.
+
+```bash
+(cd backend && .venv/bin/python -m pytest -q tests/api/test_android_workflow.py)
+(cd backend && .venv/bin/python -m eval.run --model fake)
+(cd backend && .venv/bin/python -m eval.talk_replay)
+(cd backend && .venv/bin/python -m pytest -q)
+(cd frontend && npm run typecheck && npm test)
+(cd datagen && python3.11 -m venv .venv && .venv/bin/python -m pip install -r requirements.txt && .venv/bin/python -m pytest -q)
+```
+
+The protocol runner writes results to `backend/eval/out/` and fails on a missed expected referral. See the [evaluation guide](docs/EVAL.md), [Winter Hacks benchmark](docs/WINTER_HACKS_BENCHMARK.md) and [MedGemma holdout evaluator](training/medgemma_ft/triage/eval_blind.py) for methodology and limitations.
+
+## Deploy on AWS
+
+Follow the [deployment runbook](infra/README.md) with credentials for the intended account and stage. The local commands above do not deploy infrastructure.
+
+1. Create the [data stack](infra/template.yaml) and obtain the Amplify origin for the web client.
+2. Deploy the guardrail and API with [deploy.sh](infra/deploy.sh). Configure Bedrock access, the allowed web origin and the Gnani secret in Secrets Manager. The production chat configuration uses `bedrock` and `qwen3-235b`.
+3. For the independent advisory, configure the SageMaker endpoint through `MedgemmaEndpointName`. Verify it against the holdout before routing traffic. Running GPU endpoints incur charges.
+4. [Seed synthetic accounts](infra/seed_demo.py) only in a new demo environment. [Publish the web build](infra/deploy-web.sh) using that stage’s API and Cognito outputs. Point Android at the same deployment before building your own APK.
+5. Verify login for both roles, referral routing, speech settings, slip rejection and recovery, and all three DynamoDB stream mappings.
+
+Keep credentials, signing keys and model weights outside Git. Disable shared accounts and remove demo hints before any non-demo deployment. Review clinical governance, privacy, retention and device controls separately before considering use with real records.
+
+## Repository guide
+
+| Path | Contents |
+| --- | --- |
+| [apks/](apks/) | Signed production and recording-enabled demo builds |
+| [mobile/](mobile/) | Kotlin, Jetpack Compose, encrypted drafts and phone checks |
+| [frontend/](frontend/) | React, TypeScript, Vite and browser speech controls |
+| [backend/](backend/) | Python API, agents, authentication, storage, outputs and evaluation |
+| [datagen/](datagen/) | Shared rules engine, prompts, validators and synthetic case generation |
+| [training/medgemma_ft/](training/medgemma_ft/) | SageMaker fine-tuning, model merging and evaluation |
+| [infra/](infra/) | CloudFormation, SAM, model deployment and Athena queries |
+| [docs/](docs/) | Design notes, data contracts, exam illustrations and benchmarks |
+
+## About me
+
+I’m **[Divyansh Parashar](https://github.com/DivyanshParashar1)**. I built Saans for WeMakeDevs × AWS Winter Hacks, from the Android and web clients to the AWS backend and MedGemma fine-tuning.
+
+My work on voice interfaces spans two projects. In Saans, I focused on helping nurses catch misunderstandings before an answer becomes part of a child’s record. For Lenskart’s Vision Hack, I built **Buddy**, a voice assistant prototype for B by Lenskart smart glasses that works both online and offline.
+
+## License
+
+Released under the [MIT License](LICENSE). Saans is a prototype for synthetic data only and is not a medical device.

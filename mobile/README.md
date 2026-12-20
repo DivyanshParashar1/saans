@@ -37,7 +37,7 @@ Each worker has one encrypted draft under an Android Keystore key. Sign back in 
 
 ## Release sequence
 
-The signed demo APK `Saans-Voice.apk` uses the [CodeBuild project](codebuild/README.md) and its pinned dependencies with the local Android SDK. The installer verifies the file checksum before updating the app. The Gradle commands below are an alternative for development.
+The [Android releases](../apks/) include two signed APKs. The phone installer verifies the checksum of `Saans-1.0-release.apk` and installs the production package. For a recordable demo with synthetic data, install `Saans-1.0-Demo-Recording.apk` separately. Both apps can coexist on one phone. The Gradle commands below are for development.
 
 1. Deploy the updated data, guardrail and API stacks in that order using [the infrastructure runbook](../infra/README.md). Verify all three stream mappings. Do not reseed existing tables. Confirm the consent checks and version conflict responses before distributing the phone client.
 2. Use JDK 17, Android SDK 35 and build tools 35.0.0. The bootstrap script pins Gradle 8.14.3. Gradle resolves ZXing Core 3.5.3 for local QR encoding. The public [demo sign-in details](../README.md#demo-sign-in) appear on screen. Use only synthetic data.

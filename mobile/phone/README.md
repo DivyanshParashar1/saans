@@ -8,7 +8,7 @@ Run these commands in macOS Terminal from the Saans project folder.
 ./Install-Saans.command
 ```
 
-The installer pins the checksum of the signed `Saans-Voice.apk`, installs with `adb install -r`, checks the installed file and starts Saans. It inspects Android speech, microphone permission and printing support. It switches Hindi and English on the login page, uses the local synthetic nurse account for a family search, signs out, checks the synthetic doctor account’s referral board, and signs out again. It stops when it cannot identify a safe control. It never opens a visit, changes consent, submits a review or starts an assessment. Access to a service does not test offline speech packs or actual print quality.
+The installer pins the checksum of the signed `apks/Saans-1.0-release.apk`, installs with `adb install -r`, checks the installed file and starts Saans. It inspects Android speech, microphone permission and printing support. It switches Hindi and English on the login page, uses the local synthetic nurse account for a family search, signs out, checks the synthetic doctor account’s referral board, and signs out again. It stops when it cannot identify a safe control. It never opens a visit, changes consent, submits a review or starts an assessment. Access to a service does not test offline speech packs or actual print quality.
 
 Other commands are available for specific checks.
 

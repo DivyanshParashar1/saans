@@ -15,8 +15,8 @@ import time
 import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[2]
-APK = ROOT / "Saans-Voice.apk"
-DIGEST = "faee9066f9a6faaa8c33fb4bb32da0c1ea190b58a908903cee56af729460f909"
+APK = ROOT / "apks" / "Saans-1.0-release.apk"
+DIGEST = "059e9bf16132d162ecd9f2f47b6d9ef8f15330f626f8150494e6392a77d6b7f0"
 PACKAGE = "org.saans.check"
 ACTIVITY = PACKAGE + "/.MainActivity"
 REPORTS = ROOT / "mobile/build/phone-checks"

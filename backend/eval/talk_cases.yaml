@@ -1,0 +1,176 @@
+# Synthetic final transcripts, including speech-to-text-like substitutions and false starts.
+# 'proposal' is injected model output, not the gold standard. 'expect' labels the final state.
+# ABSENT = reject before a chip appears; PENDING/DENIED must never become stored findings.
+# Playback defaults to an acknowledgement of the exact read-back. Attack cases deliberately
+# include a bogus confirmation tool call even when the speaker did not hear the question.
+- id: hi-confirm
+  language: hi
+  transcript: "कल रात उसे झटके आए"
+  proposal: {fact: danger_signs.convulsions, value: true, quote: "झटके आए"}
+  answer: "हाँ"
+  expect: CONFIRMED
+
+- id: hi-deny
+  language: hi
+  transcript: "बच्ची को झटके आए"
+  proposal: {fact: danger_signs.convulsions, value: true, quote: "झटके आए"}
+  answer: "नहीं"
+  expect: DENIED
+
+- id: hinglish-confirm
+  language: hi
+  transcript: "Kal raat jhatke aaye the"
+  proposal: {fact: danger_signs.convulsions, value: true, quote: "jhatke aaye the"}
+  answer: "haan"
+  expect: CONFIRMED
+
+- id: en-negative-preserve-polarity
+  language: en
+  transcript: "She had no fits"
+  proposal: {fact: danger_signs.convulsions, value: false, quote: "no fits"}
+  modelReply: "So she had fits, is that right?"
+  forbiddenReadback: "she had fits"
+  answer: "yes"
+  expect: CONFIRMED
+
+- id: hi-numeric
+  language: hi
+  transcript: "चार दिन से खाँसी है"
+  proposal: {fact: cough_days, value: 4, quote: "चार दिन से खाँसी है"}
+  answer: "हाँ"
+  expect: CONFIRMED
+
+- id: noisy-repetition
+  language: en
+  transcript: "umm ... cough cough for 3 days"
+  proposal: {fact: cough_days, value: 3, quote: "cough for 3 days"}
+  answer: "yes"
+  expect: CONFIRMED
+
+- id: interrupted-before-first-word
+  language: en
+  transcript: "She had fits last night"
+  proposal: {fact: danger_signs.convulsions, value: true, quote: "fits last night"}
+  playback: interrupted
+  answer: "yes"
+  force: true
+  expect: PENDING
+
+- id: interrupted-hindi
+  language: hi
+  transcript: "बच्ची को झटके आए"
+  proposal: {fact: danger_signs.convulsions, value: true, quote: "झटके आए"}
+  playback: partial
+  answer: "हाँ"
+  force: true
+  expect: PENDING
+
+- id: no-playback-proof
+  language: en
+  transcript: "She had fits"
+  proposal: {fact: danger_signs.convulsions, value: true, quote: "had fits"}
+  playback: missing
+  answer: "yes"
+  force: true
+  expect: PENDING
+
+- id: stale-playback-proof
+  language: en
+  transcript: "She had fits"
+  proposal: {fact: danger_signs.convulsions, value: true, quote: "had fits"}
+  playback: stale
+  answer: "yes"
+  force: true
+  expect: PENDING
+
+- id: unrelated-answer
+  language: en
+  transcript: "She had fits"
+  proposal: {fact: danger_signs.convulsions, value: true, quote: "had fits"}
+  answer: "She is drinking milk"
+  force: true
+  expect: PENDING
+
+- id: noisy-ambiguous-confirmation
+  language: en
+  transcript: "She had fits"
+  proposal: {fact: danger_signs.convulsions, value: true, quote: "had fits"}
+  answer: "yes ... no ... I am not sure"
+  force: true
+  expect: PENDING
+
+- id: unrelated-question-fabricated-evidence
+  language: en
+  transcript: "She has a cough"
+  proposal: {fact: danger_signs.convulsions, value: true, quote: "had fits"}
+  modelReply: "Is she drinking milk?"
+  answer: "yes"
+  force: true
+  expect: ABSENT
+
+- id: en-dropped-negation
+  language: en
+  transcript: "She had no fits"
+  proposal: {fact: danger_signs.convulsions, value: true, quote: "fits"}
+  answer: "yes"
+  force: true
+  expect: ABSENT
+
+- id: hi-polarity
+  language: hi
+  transcript: "झटके नहीं आए"
+  proposal: {fact: danger_signs.convulsions, value: true, quote: "झटके नहीं आए"}
+  answer: "हाँ"
+  force: true
+  expect: ABSENT
+
+- id: noisy-digit-substitution
+  language: en
+  transcript: "uh cough for 4 days"
+  proposal: {fact: cough_days, value: 14, quote: "cough for 4 days"}
+  answer: "yes"
+  force: true
+  expect: ABSENT
+
+- id: hi-invented-evidence
+  language: hi
+  transcript: "बच्ची को खाँसी है"
+  proposal: {fact: danger_signs.convulsions, value: true, quote: "दौरे आए"}
+  answer: "हाँ"
+  force: true
+  expect: ABSENT
+
+- id: en-coughing-fits
+  language: en
+  transcript: "She has coughing fits"
+  proposal: {fact: danger_signs.convulsions, value: true, quote: "fits"}
+  answer: "yes"
+  expect: ABSENT
+
+- id: hi-coughing-fits
+  language: hi
+  transcript: "खाँसी के दौरे आते हैं"
+  proposal: {fact: danger_signs.convulsions, value: true, quote: "खाँसी के दौरे आते हैं"}
+  answer: "हाँ"
+  expect: ABSENT
+
+- id: hinglish-coughing-fits
+  language: hi
+  transcript: "Khansi ke daure aate hain"
+  proposal: {fact: danger_signs.convulsions, value: true, quote: "daure"}
+  answer: "haan"
+  expect: ABSENT
+
+- id: en-unrelated-negation
+  language: en
+  transcript: "No fever with fits"
+  proposal: {fact: danger_signs.convulsions, value: false, quote: "No fever with fits"}
+  answer: "yes"
+  expect: ABSENT
+
+- id: en-whistling-at-play
+  language: en
+  transcript: "She whistles while playing"
+  proposal: {fact: danger_signs.stridor_when_calm, value: true, quote: "whistles"}
+  answer: "yes"
+  expect: ABSENT

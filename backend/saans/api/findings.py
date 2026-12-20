@@ -7,11 +7,12 @@ Accepts camelCase (``breathRate``, ``dangerSigns.convulsions``) and snake_case (
 from __future__ import annotations
 
 import re
+from decimal import Decimal
 from typing import Any
 
 from saans.api.errors import bad_request
 from saans.models.enums import DangerSign, FindingSource, InfantSign, RedFlag
-from saans.models.visit import Findings, Measured
+from saans.models.visit import Findings, Measured, measurement_error
 
 _SCALARS: dict[str, type] = {
     "breath_rate": int,
@@ -57,24 +58,35 @@ def coerce(head: str, sub: str | None, value: Any) -> Any:
         if not isinstance(value, bool):
             raise bad_request(f"{label} must be true or false")
         return value
+
+    def invalid(reason: str):
+        return bad_request(f"{label} {reason}", field=label, missing=[label])
+
     if isinstance(value, bool) or not isinstance(value, int | float):
-        raise bad_request(f"{label} must be a number")
+        raise invalid("must be a number")
+    if problem := measurement_error(head, value):
+        raise invalid(problem)
+    # Reject unrepresentable values before coercion or a DynamoDB write.
+    if isinstance(value, int) and value.bit_length() > 426:
+        raise invalid("is too large")
+    decimal = Decimal(str(value))
+    if not -130 <= decimal.adjusted() <= 125 or len(decimal.as_tuple().digits) > 38:
+        raise invalid("cannot be stored at this precision")
     if kind is int:
         if value != int(value):
-            raise bad_request(f"{label} must be a whole number")
-        value = int(value)
-    else:
-        value = float(value)
-    if value < 0:
-        raise bad_request(f"{label} must not be negative")
-    return value
+            raise invalid("must be a whole number")
+        return int(value)
+    return float(value)
+
+
+def current_measurement(findings: Findings, head: str, sub: str | None) -> Measured | None:
+    if sub:
+        return getattr(findings, head).get(_GROUPS[head](sub))
+    return getattr(findings, head)
 
 
 def current_value(findings: Findings, head: str, sub: str | None) -> Any:
-    if sub:
-        m = getattr(findings, head).get(_GROUPS[head](sub))
-    else:
-        m = getattr(findings, head)
+    m = current_measurement(findings, head, sub)
     return m.value if m else None
 
 

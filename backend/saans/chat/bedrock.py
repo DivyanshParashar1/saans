@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import time
 from collections.abc import Iterator
 from typing import Any
@@ -12,6 +11,7 @@ from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 
 from saans.chat.types import ChatError, ChatEvent, ChatMessage, Done, TextDelta, ToolCall, ToolSpec
+from saans.llm.strict_json import parse_object
 
 _RETRY_CODES = {
     "ThrottlingException",
@@ -67,7 +67,7 @@ def to_tool_config(tools: list[ToolSpec]) -> dict[str, Any]:
 
 def parse_stream(stream: Any) -> Iterator[ChatEvent]:
     tools: dict[int, dict[str, str]] = {}
-    stop = "end_turn"
+    stop = None
     usage: dict[str, Any] = {}
     for ev in stream:
         for key in _STREAM_ERRORS:
@@ -77,27 +77,33 @@ def parse_stream(stream: Any) -> Iterator[ChatEvent]:
             start = ev["contentBlockStart"].get("start", {}).get("toolUse")
             if start:
                 idx = ev["contentBlockStart"].get("contentBlockIndex", 0)
+                if idx in tools or not start.get("toolUseId") or not start.get("name"):
+                    raise ChatError("invalid tool call")
                 tools[idx] = {"id": start.get("toolUseId", ""), "name": start.get("name", ""), "args": ""}
         elif "contentBlockDelta" in ev:
             idx = ev["contentBlockDelta"].get("contentBlockIndex", 0)
             delta = ev["contentBlockDelta"].get("delta", {})
             if "text" in delta and delta["text"]:
                 yield TextDelta(delta["text"])
-            elif "toolUse" in delta and idx in tools:
+            elif "toolUse" in delta:
+                if idx not in tools:
+                    raise ChatError("tool input without a tool start")
                 tools[idx]["args"] += delta["toolUse"].get("input", "")
         elif "contentBlockStop" in ev:
             idx = ev["contentBlockStop"].get("contentBlockIndex", 0)
             if idx in tools:
                 t = tools.pop(idx)
                 try:
-                    args = json.loads(t["args"]) if t["args"].strip() else {}
-                except json.JSONDecodeError as e:
+                    args = parse_object(t["args"]) if t["args"].strip() else {}
+                except ValueError as e:
                     raise ChatError(f"tool call {t['name']!r} has invalid JSON arguments") from e
-                yield ToolCall(id=t["id"], name=t["name"], arguments=args if isinstance(args, dict) else {})
+                yield ToolCall(id=t["id"], name=t["name"], arguments=args)
         elif "messageStop" in ev:
             stop = ev["messageStop"].get("stopReason", stop)
         elif "metadata" in ev:
             usage = ev["metadata"].get("usage", {}) or usage
+    if tools or stop not in {"end_turn", "tool_use"}:
+        raise ChatError("Bedrock response incomplete or blocked")
     yield Done(stop, int(usage.get("inputTokens") or 0), int(usage.get("outputTokens") or 0))
 
 
@@ -112,15 +118,23 @@ class BedrockChatClient:
         client: Any = None,
         timeout_s: float = 30.0,
         retries: int = 2,
+        hosted: bool = False,
+        profile: str | None = None,
         sleep=time.sleep,
     ) -> None:
         self.model_id = model_id
         self._retries = retries
         self._sleep = sleep
-        self._client = client or boto3.client(
+        # ``profile``: a named local AWS profile (e.g. another account's Bedrock); the Lambda never sets it.
+        session = boto3.Session(profile_name=profile) if profile else boto3
+        self._client = client or session.client(
             "bedrock-runtime",
             region_name=region,
-            config=Config(read_timeout=timeout_s, connect_timeout=5, retries={"max_attempts": 1}),
+            config=Config(
+                read_timeout=timeout_s,
+                connect_timeout=1 if hosted else 5,
+                retries={"total_max_attempts": 1} if hosted else {"max_attempts": 1},
+            ),
         )
 
     def stream(

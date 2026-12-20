@@ -63,7 +63,11 @@ def _as_dict(findings: Findings | dict[str, Any]) -> dict[str, Any]:
 
 
 def render_slip_facts(
-    findings: Findings | dict[str, Any], rules_result: RulesResult, history: Iterable[str]
+    findings: Findings | dict[str, Any],
+    rules_result: RulesResult,
+    history: Iterable[str],
+    *,
+    care_options: list[str] | None = None,
 ) -> str:
     """The machine-readable facts block shared by inference and generation prompts."""
     facts = {
@@ -78,21 +82,28 @@ def render_slip_facts(
             "discuss_with_mo": rules_result.discuss_with_mo,
             "protocol_condition": PROTOCOL_CONDITION_EN.get(rules_result.cls.value, ""),
         },
-        "care_options": care_actions(rules_result.cls.value, int(_as_dict(findings)["age_months"])),
+        "care_options": care_options
+        if care_options is not None
+        else care_actions(rules_result.cls.value, int(_as_dict(findings)["age_months"])),
         "history": sorted(history),
     }
     return json.dumps(facts, ensure_ascii=False, indent=1, sort_keys=True)
 
 
 def build_slip_messages(
-    findings: Findings | dict[str, Any], rules_result: RulesResult, history: Iterable[str]
+    findings: Findings | dict[str, Any],
+    rules_result: RulesResult,
+    history: Iterable[str],
+    *,
+    care_options: list[str] | None = None,
+    family_guide: str | None = None,
 ) -> list[dict[str, str]]:
-    facts = render_slip_facts(findings, rules_result, history)
+    facts = render_slip_facts(findings, rules_result, history, care_options=care_options)
     user = (
         "Write the slip for these confirmed facts. The class is fixed; use its class_label wording in both "
         "nurse_explanation and mo_note, and name the protocol_condition in mo_note. "
         "care_hi uses only the care_options.\n"
-        f"family_hi rule for this class: {FAMILY_GUIDE[rules_result.cls.value]}\n"
+        f"family_hi rule for this class: {family_guide or FAMILY_GUIDE[rules_result.cls.value]}\n"
         f"<facts>\n{facts}\n</facts>\nReturn the JSON."
     )
     return [{"role": "system", "content": SLIP_SYSTEM}, {"role": "user", "content": user}]

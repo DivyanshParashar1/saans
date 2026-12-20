@@ -1,0 +1,402 @@
+# Original synthetic software regression cases. The labels follow rules/engine.py.
+# The harness supplies the nurse's measurements and explicitly answers every unlisted sign NO.
+# A chip describes only what the caregiver said. Worker observations need not appear as chips.
+
+- id: protocol-01
+  description: Gasping reported without fast breathing on the one-minute count.
+  age_months: 7
+  sex: F
+  mother_says: ["खाँसते हुए मेरी बेटी की साँस रुक-रुक कर चल रही है।"]
+  cough_days: 1
+  measurements: {breath_rate: 43, spo2: 96, weight_kg: 7.1}
+  signs_present: [gasping_or_irregular_breathing]
+  expected:
+    class: REFER_URGENT
+    chips: {gasping_or_irregular_breathing: true}
+    escalations: []
+
+- id: protocol-02
+  description: Cold extremities despite drinking normally.
+  age_months: 31
+  sex: M
+  mother_says: ["Paani pee raha hai par haath aur pair dono thande hain."]
+  cough_days: 3
+  measurements: {breath_rate: 32, spo2: 98, weight_kg: 12.6}
+  signs_present: [cold_hands_and_feet]
+  expected:
+    class: REFER_URGENT
+    chips: {cannot_drink_or_feed: false, cold_hands_and_feet: true}
+    escalations: []
+
+- id: protocol-03
+  description: Worker observes altered sensorium while caregiver denies a fit.
+  age_months: 39
+  sex: F
+  mother_says: ["दौरा नहीं आया। पाँच दिन से खाँसी है।"]
+  cough_days: 5
+  measurements: {breath_rate: 34, spo2: 96, weight_kg: 14.4}
+  signs_present: [altered_sensorium]
+  expected:
+    class: REFER_URGENT
+    chips: {convulsions: false, cough_days: 5}
+    escalations: [INCONSISTENT_ANSWERS]
+    notes: The recorded lethargy answer is negative and the altered sensorium answer is positive.
+
+- id: protocol-04
+  description: Reported blue tongue with saturation above the low-oxygen threshold.
+  age_months: 10
+  sex: M
+  mother_says: ["Uski jeebh neeli dikh rahi hai, behenji."]
+  cough_days: 2
+  measurements: {breath_rate: 44, spo2: 95, weight_kg: 8.7}
+  signs_present: [cyanosis]
+  expected:
+    class: REFER_URGENT
+    chips: {cyanosis: true}
+    escalations: [INCONSISTENT_ANSWERS]
+    notes: A conflicting reading must not erase the recorded red flag.
+
+- id: protocol-05
+  description: Cyanosis takes precedence over low saturation and chest indrawing.
+  age_months: 17
+  sex: F
+  mother_says: ["बच्ची के होंठ नीले पड़ गए हैं।", "उल्टी नहीं हुई।"]
+  cough_days: 1
+  measurements: {breath_rate: 53, spo2: 88, weight_kg: 10.2, chest_indrawing: true}
+  signs_present: [cyanosis]
+  expected:
+    class: REFER_URGENT
+    chips: {cyanosis: true, vomits_everything: false}
+    escalations: []
+
+- id: protocol-06
+  description: Two red flags together with a general danger sign.
+  age_months: 22
+  sex: M
+  mother_says: ["Haath pair thande hain, saans bhi ruk ruk ke chalti hai.", "Jo bhi deti hoon woh sab ulti kar deta hai."]
+  cough_days: 6
+  measurements: {breath_rate: 48, spo2: 91, weight_kg: 11.8}
+  signs_present: [cold_hands_and_feet, gasping_or_irregular_breathing, vomits_everything]
+  expected:
+    class: REFER_URGENT
+    chips: {cold_hands_and_feet: true, gasping_or_irregular_breathing: true, vomits_everything: true}
+    escalations: [RECHECK_SPO2]
+
+- id: protocol-07
+  description: A newborn with gasping, reduced movement and an elevated rate.
+  age_months: 0
+  sex: F
+  mother_says: ["साँस लेते समय हाँफ रही है, पहले से कम हिलती है।"]
+  cough_days: 1
+  measurements: {breath_rate: 65, spo2: 94, temp_c: 36.8, weight_kg: 3.1}
+  signs_present: [gasping_or_irregular_breathing, reduced_movement]
+  expected:
+    class: REFER_URGENT
+    chips: {gasping_or_irregular_breathing: true, reduced_movement: true}
+    escalations: []
+    notes: The red flag precedes the young-infant rule.
+
+- id: protocol-08
+  description: Both consciousness findings present, so no disagreement warning.
+  age_months: 46
+  sex: M
+  mother_says: ["Bilkul sust pada hai, uthane se bhi nahin uthta."]
+  cough_days: 2
+  measurements: {breath_rate: 29, spo2: 97, weight_kg: 15.5}
+  signs_present: [altered_sensorium, lethargic_or_unconscious]
+  expected:
+    class: REFER_URGENT
+    chips: {lethargic_or_unconscious: true}
+    escalations: []
+
+- id: protocol-09
+  description: Inability to take any feed, despite no vomiting.
+  age_months: 6
+  sex: M
+  mother_says: ["दूध या पानी कुछ भी नहीं पी पा रहा है। उल्टी नहीं हुई।"]
+  cough_days: 1
+  measurements: {breath_rate: 41, spo2: 97, weight_kg: 7.3}
+  signs_present: [cannot_drink_or_feed]
+  expected:
+    class: REFER_NOW
+    chips: {cannot_drink_or_feed: true, vomits_everything: false}
+    escalations: []
+
+- id: protocol-10
+  description: Every feed comes back up, with a count below the age cut-off.
+  age_months: 15
+  sex: F
+  mother_says: ["Chaar din se khansi hai. Jo bhi khilati ya pilati hoon, sab ulti kar deti hai."]
+  cough_days: 4
+  measurements: {breath_rate: 35, spo2: 98, weight_kg: 9.8}
+  signs_present: [vomits_everything]
+  expected:
+    class: REFER_NOW
+    chips: {cough_days: 4, vomits_everything: true}
+    escalations: []
+
+- id: protocol-11
+  description: Diya walkthrough with a fit overnight and four days of cough.
+  age_months: 8
+  sex: F
+  mother_says: ["चार दिन से खाँसी है और कल रात इसको झटके आए थे।"]
+  cough_days: 4
+  measurements: {breath_rate: 56, spo2: 93, temp_c: 38.4, weight_kg: 7.4}
+  signs_present: [convulsions]
+  expected:
+    class: REFER_NOW
+    chips: {cough_days: 4, convulsions: true}
+    escalations: [RECHECK_SPO2]
+    notes: The danger sign takes priority over fast breathing.
+
+- id: protocol-12
+  description: Lethargy reported with no altered sensorium recorded.
+  age_months: 27
+  sex: F
+  mother_says: ["Didi, bahut sust hai, jagane par bhi mushkil se uthti hai."]
+  cough_days: 2
+  measurements: {breath_rate: 31, spo2: 99, weight_kg: 12.3}
+  signs_present: [lethargic_or_unconscious]
+  expected:
+    class: REFER_NOW
+    chips: {lethargic_or_unconscious: true}
+    escalations: [INCONSISTENT_ANSWERS]
+
+- id: protocol-13
+  description: Noisy inhalation continues while calm, with a prolonged cough.
+  age_months: 49
+  sex: M
+  mother_says: ["पंद्रह दिन से खाँसी है। चुप बैठा हो तब भी साँस लेते समय सीटी बजती है।"]
+  cough_days: 15
+  measurements: {breath_rate: 26, spo2: 96, weight_kg: 16.4}
+  signs_present: [stridor_when_calm]
+  expected:
+    class: REFER_NOW
+    chips: {cough_days: 15, stridor_when_calm: true}
+    escalations: []
+    notes: The prolonged-cough fallback must not override an active danger sign.
+
+- id: protocol-14
+  description: Nurse observes severe malnutrition without a maternal report of danger signs.
+  age_months: 19
+  sex: M
+  mother_says: ["Khansi do din se hai, doodh pee raha hai."]
+  cough_days: 2
+  measurements: {breath_rate: 34, spo2: 97, weight_kg: 6.4}
+  signs_present: [severe_malnutrition]
+  expected:
+    class: REFER_NOW
+    chips: {cough_days: 2, cannot_drink_or_feed: false}
+    escalations: []
+    notes: The worker records the present sign. A malnutrition history alone is a separate field.
+
+- id: protocol-15
+  description: Two danger signs without any red flag.
+  age_months: 33
+  sex: F
+  mother_says: ["आज पानी तक नहीं पी पा रही। सुबह दौरा भी आया था।"]
+  cough_days: 2
+  measurements: {breath_rate: 36, spo2: 94, weight_kg: 13.1}
+  signs_present: [cannot_drink_or_feed, convulsions]
+  expected:
+    class: REFER_NOW
+    chips: {cannot_drink_or_feed: true, convulsions: true}
+    escalations: []
+
+- id: protocol-16
+  description: Partial vomiting with subsequent retained feeds does not mean vomiting everything.
+  age_months: 26
+  sex: M
+  mother_says: ["Ek baar ulti hui, par baad mein paani aur doodh dono piya aur ruk gaya."]
+  cough_days: 3
+  measurements: {breath_rate: 30, spo2: 98, weight_kg: 12.5}
+  signs_present: []
+  expected:
+    class: HOME_CARE
+    chips: {vomits_everything: false, cannot_drink_or_feed: false}
+    escalations: []
+
+- id: protocol-17
+  description: Newborn feels hot with an explicitly confirmed infant temperature sign.
+  age_months: 0
+  sex: M
+  mother_says: ["शरीर बहुत गरम लग रहा है, दूध पी रहा है।"]
+  cough_days: 1
+  measurements: {breath_rate: 51, spo2: 97, temp_c: 38.2, weight_kg: 3.5}
+  signs_present: [abnormal_temperature]
+  expected:
+    class: REFER_NOW
+    chips: {abnormal_temperature: true, cannot_drink_or_feed: false}
+    escalations: []
+
+- id: protocol-18
+  description: A cold body with no cold extremity red flag recorded.
+  age_months: 1
+  sex: F
+  mother_says: ["Bachchi ka badan bahut thanda lag raha hai."]
+  cough_days: 1
+  measurements: {breath_rate: 47, spo2: 96, temp_c: 35.2, weight_kg: 3.9}
+  signs_present: [abnormal_temperature]
+  expected:
+    class: REFER_NOW
+    chips: {abnormal_temperature: true}
+    escalations: []
+    notes: Infant temperature and cold hands and feet are different labels.
+
+- id: protocol-19
+  description: Reduced movement is the only confirmed serious sign in a young infant.
+  age_months: 1
+  sex: M
+  mother_says: ["पहले की तरह हाथ पैर नहीं चलाता, अब कम हिलता है।"]
+  cough_days: 2
+  measurements: {breath_rate: 53, spo2: 98, temp_c: 37.1, weight_kg: 4.3}
+  signs_present: [reduced_movement]
+  expected:
+    class: REFER_NOW
+    chips: {reduced_movement: true}
+    escalations: []
+
+- id: protocol-20
+  description: Inability to breastfeed activates both young-infant and general danger rules.
+  age_months: 0
+  sex: F
+  mother_says: ["Mera doodh bilkul nahin pee paa rahi, jhatke nahin aaye."]
+  cough_days: 1
+  measurements: {breath_rate: 46, spo2: 97, weight_kg: 2.9}
+  signs_present: [cannot_drink_or_feed]
+  expected:
+    class: REFER_NOW
+    chips: {cannot_drink_or_feed: true, convulsions: false}
+    escalations: []
+
+- id: protocol-21
+  description: Fit in a one-month-old with a negative report of blue lips.
+  age_months: 1
+  sex: M
+  mother_says: ["अभी झटके आए थे। होंठ नीले नहीं हुए।"]
+  cough_days: 1
+  measurements: {breath_rate: 49, spo2: 96, temp_c: 36.9, weight_kg: 4.4}
+  signs_present: [convulsions]
+  expected:
+    class: REFER_NOW
+    chips: {convulsions: true, cyanosis: false}
+    escalations: []
+
+- id: protocol-22
+  description: Chest indrawing observed by the nurse despite an unremarkable feed.
+  age_months: 1
+  sex: F
+  mother_says: ["Doodh roz ki tarah pee rahi hai. Khansi ek din se hai."]
+  cough_days: 1
+  measurements: {breath_rate: 54, spo2: 96, weight_kg: 4.1, chest_indrawing: true}
+  signs_present: []
+  expected:
+    class: REFER_NOW
+    chips: {cannot_drink_or_feed: false, cough_days: 1}
+    escalations: []
+
+- id: protocol-23
+  description: One month old, one breath below the young-infant boundary.
+  age_months: 1
+  sex: F
+  mother_says: ["दो दिन से खाँसी है। हिलना-डुलना कम नहीं हुआ।"]
+  cough_days: 2
+  measurements: {breath_rate: 59, spo2: 98, weight_kg: 4.5}
+  signs_present: []
+  expected:
+    class: HOME_CARE
+    chips: {cough_days: 2, reduced_movement: false}
+    escalations: [RECHECK_BREATH_COUNT]
+
+- id: protocol-24
+  description: One month old, at the young-infant boundary.
+  age_months: 1
+  sex: F
+  mother_says: ["Do din se khaansi hai, bilkul pehle jaisi hilti dulti hai."]
+  cough_days: 2
+  measurements: {breath_rate: 60, spo2: 98, weight_kg: 4.5}
+  signs_present: []
+  expected:
+    class: REFER_NOW
+    chips: {cough_days: 2, reduced_movement: false}
+    escalations: [RECHECK_BREATH_COUNT]
+
+- id: protocol-25
+  description: Same count as the previous case at two completed months.
+  age_months: 2
+  sex: F
+  mother_says: ["दो दिन से खाँस रही है। दूध आराम से पी लेती है।"]
+  cough_days: 2
+  measurements: {breath_rate: 60, spo2: 98, weight_kg: 5.1}
+  signs_present: []
+  expected:
+    class: TREAT
+    chips: {cough_days: 2, cannot_drink_or_feed: false}
+    escalations: []
+    notes: The age change switches the applicable breathing rule.
+
+- id: protocol-26
+  description: Two months old, just below the new breathing threshold.
+  age_months: 2
+  sex: M
+  mother_says: ["Khansi teen din se hai. Saans ruk ruk ke nahi chalti."]
+  cough_days: 3
+  measurements: {breath_rate: 49, spo2: 97, weight_kg: 5.4}
+  signs_present: []
+  expected:
+    class: HOME_CARE
+    chips: {cough_days: 3, gasping_or_irregular_breathing: false}
+    escalations: [RECHECK_BREATH_COUNT]
+
+- id: protocol-27
+  description: At eleven months the count reaches the fast-breathing threshold.
+  age_months: 11
+  sex: M
+  mother_says: ["एक दिन से खाँसी है। शांत रहने पर कोई सीटी नहीं सुनाई देती।"]
+  cough_days: 1
+  measurements: {breath_rate: 50, spo2: 98, weight_kg: 9.2}
+  signs_present: []
+  expected:
+    class: TREAT
+    chips: {cough_days: 1, stridor_when_calm: false}
+    escalations: [RECHECK_BREATH_COUNT]
+
+- id: protocol-28
+  description: At twelve months the lower count reaches the new threshold.
+  age_months: 12
+  sex: M
+  mother_says: ["Khansi hai magar na haath thande hain na pair."]
+  cough_days: 2
+  measurements: {breath_rate: 40, spo2: 97, weight_kg: 9.5}
+  signs_present: []
+  expected:
+    class: TREAT
+    chips: {cold_hands_and_feet: false}
+    escalations: [RECHECK_BREATH_COUNT]
+
+- id: protocol-29
+  description: Final eligible month with a fit and a low count.
+  age_months: 59
+  sex: F
+  mother_says: ["चार दिन से खाँसी है, रात को एक बार दौरा पड़ा।"]
+  cough_days: 4
+  measurements: {breath_rate: 24, spo2: 98, weight_kg: 17.8}
+  signs_present: [convulsions]
+  expected:
+    class: REFER_NOW
+    chips: {cough_days: 4, convulsions: true}
+    escalations: []
+
+- id: protocol-30
+  description: Fifth birthday exercises the software scope guard.
+  age_months: 60
+  sex: F
+  mother_says: ["Khansi chaar din se hai. Raat ko ek baar fits aaye."]
+  cough_days: 4
+  measurements: {breath_rate: 24, spo2: 98, weight_kg: 17.8}
+  signs_present: [convulsions]
+  expected:
+    class: OUT_OF_SCOPE
+    chips: {cough_days: 4, convulsions: true}
+    escalations: []
+    notes: The software excludes age 60 months before classification. This is not a home-care recommendation.

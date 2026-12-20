@@ -11,6 +11,7 @@ class Index:
     name: str
     pk: str
     sk: str | None = None
+    include: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -47,11 +48,17 @@ VISITS = TableSpec(
         Index("byWorker", "workerId", "visitId"),
         Index("byReferralTo", "referralTo", "visitId"),  # referralTo = "{facilityId}#{YYYY-MM-DD}"
         Index("byFollowUpDue", "followUpFacilityId", "followUpDue"),  # sparse: only open follow-ups
+        Index(
+            "byFacilityDate",
+            "facilityId",
+            "visitDate",
+            ("childId", "caregiverId", "status", "rules", "referral", "moReview", "followUp"),
+        ),
     ),
     stream="NEW_AND_OLD_IMAGES",
 )
 VISIT_EVENTS = TableSpec("visit_events", pk="visitId", sk="sk", stream="NEW_IMAGE")
-CONSENTS = TableSpec("consents", pk="caregiverId", sk="consentId")
+CONSENTS = TableSpec("consents", pk="caregiverId", sk="consentId", stream="NEW_AND_OLD_IMAGES")
 
 ALL_TABLES: tuple[TableSpec, ...] = (
     FACILITIES,
@@ -81,7 +88,15 @@ def create_table_kwargs(spec: TableSpec, stage: str | None = None) -> dict:
     }
     if spec.indexes:
         kw["GlobalSecondaryIndexes"] = [
-            {"IndexName": ix.name, "KeySchema": schema(ix.pk, ix.sk), "Projection": {"ProjectionType": "ALL"}}
+            {
+                "IndexName": ix.name,
+                "KeySchema": schema(ix.pk, ix.sk),
+                "Projection": (
+                    {"ProjectionType": "INCLUDE", "NonKeyAttributes": list(ix.include)}
+                    if ix.include
+                    else {"ProjectionType": "ALL"}
+                ),
+            }
             for ix in spec.indexes
         ]
     if spec.stream:

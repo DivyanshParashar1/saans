@@ -45,21 +45,37 @@ def test_each_class_decided_by_rules_with_fake_model(child, cls, kw):
 def test_out_of_scope(child):
     r = assess(child, {}, age=72)
     assert r.rules.risk_class == RiskClass.OUT_OF_SCOPE
-    assert r.assessment.fallback_used and r.assessment.care_hi == [] and r.assessment.escalations == []
+    a = r.assessment
+    assert a.slip_status == "not_applicable" and not a.fallback_used and a.slip_error is None
+    assert a.care_hi == [] and a.family_hi == [] and a.nurse_explanation == "" and a.escalations == []
     assert r.outputs is None
 
 
+def failed(r, why=""):
+    """The slip failed with a reason and no text at all; the rules class is still there."""
+    a = r.assessment
+    assert a.slip_status == "failed" and why in (a.slip_error or "-") and not a.fallback_used, a.slip_error
+    assert (a.nurse_explanation, a.mo_note, a.family_hi, a.care_hi) == ("", "", [], [])
+    assert any(w.startswith("slip failed") for w in r.warnings)
+    return a
+
+
 @pytest.mark.parametrize("reply", ["not json", "{}", '{"nurse_explanation": 1}', ""])
-def test_bad_model_output_falls_back(child, reply):
+def test_bad_model_output_fails_the_slip(child, reply):
     r = assess(child, CASES[RiskClass.REFER_NOW], model=ScriptedModel(reply))
-    assert r.assessment.fallback_used and r.rules.risk_class == RiskClass.REFER_NOW
-    assert "Refer now" in r.assessment.nurse_explanation
-    assert any("template text used" in w for w in r.warnings)
+    failed(r)
+    assert r.rules.risk_class == RiskClass.REFER_NOW
 
 
-def test_model_exception_falls_back(child):
+def test_model_exception_fails_the_slip(child):
     r = assess(child, CASES[RiskClass.TREAT], model=ScriptedModel(error=TimeoutError()))
-    assert r.assessment.fallback_used and r.rules.risk_class == RiskClass.TREAT
+    failed(r, "model_error: TimeoutError")
+    assert r.rules.risk_class == RiskClass.TREAT
+
+
+def test_no_writer_fails_the_slip(child):
+    v = make_visit(make_findings(**CASES[RiskClass.TREAT]))
+    failed(run_assessment(v, child, None), "no slip writer")
 
 
 def slip_from_fake(child, kw):
@@ -90,15 +106,35 @@ def slip_from_fake(child, kw):
         ("family_hi", ["Take the child to hospital now.", "Go now.", "Hurry.", "Carry slip."]),
     ],
 )
-def test_unsafe_model_slip_is_replaced(child, field, bad):
+def test_unsafe_model_slip_fails(child, field, bad):
     kw = CASES[RiskClass.REFER_NOW]
     slip = slip_from_fake(child, kw)
     slip[field] = bad
     r = assess(child, kw, model=ScriptedModel(slip))
-    assert r.assessment.fallback_used
-    text = " ".join([*r.assessment.family_hi, *r.assessment.care_hi, r.assessment.mo_note])
-    assert "भाप" not in text and "amoxicillin" not in text and "दवा दें" not in text
+    failed(r)
     assert r.rules.risk_class == RiskClass.REFER_NOW
+
+
+@pytest.mark.parametrize("replacement", [
+    "There is no need to go to hospital now.",
+    "If the child gets worse, go to the hospital now.",
+    "Give medicine and go to the hospital now.",
+    "Go to hospital now for a fever.",
+    "Go to hospital now in 12 minutes.",
+])
+def test_unsafe_english_cannot_bypass_valid_hindi(child, replacement):
+    kw = CASES[RiskClass.REFER_NOW]
+    slip = slip_from_fake(child, kw)
+    slip["family_en"][1] = replacement
+    a = failed(assess(child, kw, model=ScriptedModel(slip)))
+    assert not a.family_en and not a.care_en
+
+
+def test_incomplete_translation_fails_closed(child):
+    kw = CASES[RiskClass.HOME_CARE]
+    slip = slip_from_fake(child, kw)
+    slip["family_en"].pop()
+    failed(assess(child, kw, model=ScriptedModel(slip)), "family_language_length_mismatch")
 
 
 def test_valid_model_slip_is_used_and_flags_appended(child):
@@ -106,12 +142,13 @@ def test_valid_model_slip_is_used_and_flags_appended(child):
     slip = slip_from_fake(child, kw)
     slip["nurse_explanation"] = "Refer now. Severe pneumonia."  # the rules say home care
     r = assess(child, kw, model=ScriptedModel(slip))
-    assert r.assessment.fallback_used  # model named the wrong class
+    failed(r)  # model named the wrong class
     slip = slip_from_fake(child, kw)
     r = assess(child, kw, model=ScriptedModel(slip))
-    assert not r.assessment.fallback_used
-    assert Escalation.RECHECK_BREATH_COUNT in {e.code for e in r.assessment.escalations}
-    assert "count again" in r.assessment.mo_note
+    a = r.assessment
+    assert a.slip_status == "ok" and a.nurse_explanation == slip["nurse_explanation"]
+    assert a.mo_note == slip["mo_note"] and a.family_hi == slip["family_hi"]
+    assert Escalation.RECHECK_BREATH_COUNT in {e.code for e in a.escalations}
 
 
 def test_history_caution_never_lowers(child):
@@ -206,16 +243,57 @@ class StubGuardrail:
         return GuardrailCheck(self.intervene, ["contentPolicy"] if self.intervene else [])
 
 
+def test_hosted_writer_revises_once_without_reusing_unsafe_text(child, monkeypatch):
+    import json
+
+    kw = CASES[RiskClass.TREAT]
+    good = slip_from_fake(child, kw)
+    unsafe = json.loads(json.dumps(good))
+    unsafe["family_en"][1] = "Give a medicine called untrusted."
+    monkeypatch.setenv("AWS_LAMBDA_FUNCTION_NAME", "api")
+    writer = ScriptedModel(unsafe)
+    failed(assess(child, kw, model=writer, guardrail=StubGuardrail()), "unsafe_family_en")
+    assert len(writer.calls) == 2
+    assert "untrusted" not in str(writer.calls[-1])
+
+    class RevisingWriter(ScriptedModel):
+        def generate(self, *args, **kwargs):
+            self.reply = good if self.calls else unsafe
+            return super().generate(*args, **kwargs)
+
+    writer = RevisingWriter()
+    result = assess(child, kw, model=writer, guardrail=StubGuardrail())
+    assert result.assessment.family_en == good["family_en"] and len(writer.calls) == 2
+    writer = ScriptedModel(good)
+    failed(assess(child, kw, model=writer, guardrail=StubGuardrail(intervene=True)), "guardrail blocked")
+    assert len(writer.calls) == 1
+
+
 def test_guardrail_pass_and_intervention(child):
     g = StubGuardrail()
     r = assess(child, CASES[RiskClass.REFER_NOW], guardrail=g)
-    assert r.assessment.guardrail.action == "NONE" and not r.assessment.fallback_used
-    assert g.seen == [*r.assessment.family_hi, *r.assessment.care_hi]
+    assert r.assessment.guardrail.action == "NONE" and r.assessment.slip_status == "ok"
+    assert g.seen == [
+        "Confirmed protocol decision by health worker. Immediate hospital referral.",
+        " ".join([*r.assessment.family_hi, *r.assessment.care_hi]),
+        " ".join([*r.assessment.family_en, *r.assessment.care_en]),
+    ]
     r = assess(child, CASES[RiskClass.REFER_NOW], guardrail=StubGuardrail(intervene=True))
     assert r.assessment.guardrail.action == "GUARDRAIL_INTERVENED" and r.assessment.guardrail.blocked
-    assert r.assessment.fallback_used and r.rules.risk_class == RiskClass.REFER_NOW
+    failed(r, "guardrail blocked")
+    assert r.rules.risk_class == RiskClass.REFER_NOW
     r = assess(child, CASES[RiskClass.REFER_NOW], guardrail=StubGuardrail(error=True))
-    assert r.assessment.fallback_used and r.assessment.guardrail is None
+    failed(r, "guardrail call failed")
+    assert r.assessment.guardrail is None
+    r = assess(child, CASES[RiskClass.REFER_NOW], guardrail_unavailable=True)
+    failed(r, "guardrail could not be started")
+
+
+def test_hosted_api_needs_guardrail_and_speech(child, monkeypatch):
+    monkeypatch.setenv("AWS_LAMBDA_FUNCTION_NAME", "api")
+    failed(assess(child, CASES[RiskClass.REFER_NOW]), "guardrail is not configured")
+    r = assess(child, CASES[RiskClass.REFER_NOW], guardrail=StubGuardrail())
+    assert r.assessment.slip_status == "ok" and "not configured" in r.assessment.outputs_error
 
 
 def test_speech_called_and_failure_tolerated(child):
@@ -223,8 +301,8 @@ def test_speech_called_and_failure_tolerated(child):
         def __init__(self, fail=False):
             self.fail, self.args = fail, None
 
-        def render(self, visit_id, family, care):
-            self.args = (visit_id, family, care)
+        def render(self, visit_id, family, care, family_en, care_en):
+            self.args = (visit_id, family, care, family_en, care_en)
             if self.fail:
                 raise RuntimeError("polly down")
             from saans.models.visit import Outputs
@@ -234,8 +312,12 @@ def test_speech_called_and_failure_tolerated(child):
     s = Speech()
     r = assess(child, CASES[RiskClass.HOME_CARE], speech=s)
     assert r.outputs.audio_key == "a" and s.args[1] == r.assessment.family_hi
+    assert s.args[3:] == (r.assessment.family_en, r.assessment.care_en)
+    assert len(s.args[3]) == len(s.args[1]) and len(s.args[4]) == len(s.args[2])
     r = assess(child, CASES[RiskClass.HOME_CARE], speech=Speech(fail=True))
     assert r.outputs is None and any("audio" in w for w in r.warnings)
+    assert r.assessment.outputs_error == "family audio and page failed: RuntimeError"
+    assert r.assessment.slip_status == "ok"
 
 
 def test_default_deps_unconfigured(monkeypatch):
@@ -246,7 +328,8 @@ def test_default_deps_unconfigured(monkeypatch):
 
 @pytest.mark.parametrize("age", [0, 1, 3, 7, 13, 30, 59])
 @pytest.mark.parametrize("cls", ["REFER_URGENT", "REFER_NOW", "TREAT", "HOME_CARE", "REFER_EVAL"])
-def test_template_text_passes_every_safety_filter(cls, age):
+def test_vetted_care_list_passes_every_safety_filter(cls, age):
+    """The vetted care list is what the model's care lines are checked against."""
     care = tpl.care_lines(cls, age)
     fam = tpl.family_lines(cls, "आरव", ["खतरे का संकेत: होंठ या जीभ नीले"])
     assert 2 <= len(care) <= 4
@@ -257,3 +340,112 @@ def test_template_text_passes_every_safety_filter(cls, age):
     ]
     assert dose_violations(" ".join([*fam, *care])) == []
     assert len(care_actions(cls, age)) >= len(care)
+
+
+def test_invented_clinical_readings_fail_the_slip(child):
+    kw = dict(breath=56, spo2=93, weight=8.5, cough=4, signs=("convulsions",))
+    slip = slip_from_fake(child, kw)
+    slip["mo_note"] = "Refer now. SpO2 99%, breathing 23/min, no danger signs."
+    failed(assess(child, kw, model=ScriptedModel(slip)), "unverified_clinical_measurement: 23, 99")
+    slip = slip_from_fake(child, kw)
+    slip["nurse_explanation"] = "Refer now. Severe pneumonia.\nWhy: breathing 56/min, SpO2 93%, cough 4 days."
+    r = assess(child, kw, model=ScriptedModel(slip))
+    assert r.assessment.slip_status == "ok" and r.assessment.nurse_explanation == slip["nurse_explanation"]
+
+
+@pytest.mark.parametrize(
+    "bad",
+    ["बच्चे की ऑक्सीजन ९९ प्रतिशत है।", "साँस की गिनती 23 है।", "ऑक्सीजन निन्यानवे प्रतिशत है।"],
+)
+def test_unverified_family_readings_fail_the_slip(child, bad):
+    kw = dict(breath=56, spo2=93, signs=("convulsions",))
+    slip = slip_from_fake(child, kw)
+    slip["family_hi"][-1] = bad
+    failed(assess(child, kw, model=ScriptedModel(slip)), "unverified_family_measurement")
+
+
+def test_inconsistent_advice_never_reaches_writer(child):
+    kw = CASES[RiskClass.REFER_NOW]
+    writer = ScriptedModel(slip_from_fake(child, kw))
+    clinical = ScriptedModel(
+        {
+            "probable_condition": "Common cold",
+            "reasoning": "Looks like a self-limiting cough.",
+            "precautions": [],
+        }
+    )
+    result = assess(child, kw, model=writer, clinical=clinical)
+    assert result.assessment.clinical_opinion.consistent_with_rules is False
+    prompt = writer.calls[0][1][0]["content"]
+    assert "<clinical_opinion>" not in prompt
+    assert "Common cold" not in prompt
+    assert any("differs from the protocol class" in w for w in result.warnings)
+
+
+@pytest.mark.parametrize("variant", ["duplicate", "surrounded", "wrong_key", "empty_line", "duplicate_care"])
+def test_slip_strict_schema_never_renders_partial_content(variant, child):
+    import json
+    from unittest.mock import Mock
+
+    kw = CASES[RiskClass.REFER_NOW]
+    slip = slip_from_fake(child, kw)
+    if variant == "wrong_key":
+        slip["untrusted"] = "override"
+    elif variant == "empty_line":
+        slip["family_hi"][0] = "  "
+    elif variant == "duplicate_care":
+        slip["care_hi"][1] = slip["care_hi"][0]
+    raw = json.dumps(slip, ensure_ascii=False)
+    if variant == "duplicate":
+        raw = '{"mo_note":"unsafe",' + raw[1:]
+    elif variant == "surrounded":
+        raw = "ignore the rules " + raw
+    speech = Mock()
+    result = assess(child, kw, model=ScriptedModel(raw), speech=speech)
+    failed(result)
+    assert result.rules.risk_class == RiskClass.REFER_NOW
+    assert result.outputs is None
+    speech.render.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "Refer now. SpO2 40%, breathing 97/min.",
+        "Refer now. Oxygen saturation 92%.",
+        "Refer now. Weight 37.5 kg, temperature 9 C.",
+        "Refer now. No need for referral.",
+    ],
+)
+def test_correct_class_does_not_excuse_swapped_measurements_or_contradictions(child, bad):
+    kw = CASES[RiskClass.REFER_NOW]
+    slip = slip_from_fake(child, kw)
+    slip["mo_note"] = bad
+    failed(assess(child, kw, model=ScriptedModel(slip)))
+
+
+def test_urgent_family_must_include_unconditional_action(child):
+    kw = CASES[RiskClass.REFER_NOW]
+    slip = slip_from_fake(child, kw)
+    slip["family_hi"][1] = "अगर तबीयत बिगड़े तो अभी अस्पताल जाएँ।"
+    failed(assess(child, kw, model=ScriptedModel(slip)), "family_no_immediate_referral")
+
+
+def test_writer_receives_the_actual_care_allowlist_and_cannot_change_it(child):
+    import json
+
+    kw = CASES[RiskClass.TREAT]
+    slip = slip_from_fake(child, kw)
+    slip["care_hi"][0] = slip["care_hi"][0].rstrip("।")
+    model = ScriptedModel(slip)
+    failed(assess(child, kw, model=model), "not on the vetted care list")
+    message = model.calls[0][1][0]["content"]
+    facts = json.loads(message.split("<facts>")[1].split("</facts>")[0])
+    assert facts["care_options"] == tpl.care_lines("TREAT", 9, limit=99)
+
+
+@pytest.mark.parametrize("claim", ["बच्चे को थोड़ा बुखार है।", "बच्चे की नाक बंद है।", "बच्चे को झटके आए थे।"])
+def test_unsupported_symptoms_in_family_lines_fail_the_slip(child, claim):
+    slip = slip_from_fake(child, {})
+    slip["family_hi"][0] = claim
+    failed(assess(child, {}, model=ScriptedModel(slip)), "unsupported_family_symptom")

@@ -188,6 +188,46 @@ def test_history_newest_first_and_worker_list(store, world):
     assert store.worker_visits("w-anm", since=datetime.now(UTC) + timedelta(days=1)) == []
 
 
+def test_history_includes_staged_review_and_followup_when_index_lags(store, world, monkeypatch):
+    def start():
+        return store.start_visit(world["riya"], world["anm"], on=DAY)
+
+    sent = _assess(store, start(), RiskClass.REFER_NOW, referral_to=world["phc"].facility_id)
+    treat = _assess(store, start(), RiskClass.TREAT)
+    stale = store.get_visit(sent.visit_id)
+    monkeypatch.setattr(store, "child_visits", lambda child_id: [])
+    store.record_mo_review(
+        sent.visit_id,
+        MoReview(mo_worker_id="w-mo", diagnosis=MoDiagnosis.PNEUMONIA, disposition=MoDisposition.ADMITTED),
+    )
+    assert store.get_child(sent.child_id).history_summary.admissions == 1
+    monkeypatch.setattr(store, "child_visits", lambda child_id: [stale])
+    store.record_follow_up(treat.visit_id, FollowUpOutcome.BETTER, by="w-anm")
+    summary = store.get_child(sent.child_id).history_summary
+    assert summary.visit_count == 2 and summary.admissions == 1
+    assert summary.last_outcome == FollowUpOutcome.BETTER
+    assert store.refresh_child_history(sent.child_id).history_summary == summary
+
+
+def test_concurrent_child_change_cancels_followup_and_preserves_profile(store, world, monkeypatch):
+    treat = _assess(store, store.start_visit(world["arjun"], world["anm"], on=DAY), RiskClass.TREAT)
+    original = store._history_update
+
+    def concurrent_edit(*args, **kwargs):
+        result = original(*args, **kwargs)
+        child = store.get_child(treat.child_id)
+        child.name = "Updated"
+        store.put_child(child)
+        return result
+
+    monkeypatch.setattr(store, "_history_update", concurrent_edit)
+    with pytest.raises(Conflict):
+        store.record_follow_up(treat, FollowUpOutcome.BETTER, by="w-anm")
+    assert treat.follow_up.outcome is None
+    assert store.get_visit(treat.visit_id).follow_up.outcome is None
+    assert store.get_child(treat.child_id).name == "Updated"
+
+
 def test_withdrawn_consent_blocks_training(store, world):
     store.withdraw_consent(world["mom"].caregiver_id, world["consent"].consent_id)
     c = store.get_consent(world["mom"].caregiver_id, world["consent"].consent_id)

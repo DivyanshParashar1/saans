@@ -254,7 +254,7 @@ def test_aliases_resolve_per_provider_and_region():
     assert cfg.resolve_model_id("openrouter", "claude-haiku-4.5") == "anthropic/claude-haiku-4.5"
     assert cfg.resolve_model_id("bedrock", "claude-haiku-4.5", "ap-southeast-2").startswith("au.anthropic.")
     assert cfg.resolve_model_id("bedrock", "claude-haiku-4.5", "ap-south-1").startswith("in.anthropic.")
-    assert cfg.resolve_model_id("bedrock", "claude-haiku-4.5", "us-east-1").startswith("global.anthropic.")
+    assert cfg.resolve_model_id("bedrock", "claude-haiku-4.5", "us-east-1").startswith("us.anthropic.")
     assert cfg.resolve_model_id("bedrock", "qwen3-235b", "ap-south-1") == "qwen.qwen3-235b-a22b-2507-v1:0"
     assert cfg.resolve_model_id("openrouter", "some/raw-model") == "some/raw-model"
 
@@ -271,7 +271,11 @@ def test_env_picks_the_client():
         {"CHAT_PROVIDER": "openrouter", "CHAT_MODEL": "qwen3-235b", "OPENROUTER_API_KEY": "sk-x"}
     )
     assert (c.provider, c.model_id) == ("openrouter", "qwen/qwen3-235b-a22b-2507")
-    b = cfg.get_chat_client({"CHAT_PROVIDER": "bedrock", "CHAT_BEDROCK_REGION": "ap-south-1"})
+    base = cfg.get_chat_client({"CHAT_PROVIDER": "bedrock", "AWS_REGION": "ap-southeast-2"})
+    assert base.model_id == "qwen.qwen3-235b-a22b-2507-v1:0"
+    b = cfg.get_chat_client(
+        {"CHAT_PROVIDER": "bedrock", "CHAT_BEDROCK_REGION": "ap-south-1", "CHAT_MODEL": "claude-haiku-4.5"}
+    )
     assert (b.provider, b.model_id) == ("bedrock", "in.anthropic.claude-haiku-4-5-20251001-v1:0")
     with pytest.raises(ChatError, match="unknown CHAT_PROVIDER"):
         cfg.get_chat_client({"CHAT_PROVIDER": "gemini"})
@@ -332,3 +336,29 @@ def test_smoke_cli_runs_on_fake(capsys, monkeypatch):
     monkeypatch.setenv("CHAT_PROVIDER", "fake")
     assert smoke.main([]) == 0
     assert "provider=fake" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "reason", [None, "max_tokens", "guardrail_intervened", "content_filtered", "unknown"]
+)
+def test_partial_or_blocked_bedrock_responses_fail_closed(reason):
+    stream = [{"contentBlockDelta": {"delta": {"text": "some partial reply"}}}]
+    if reason is not None:
+        stream.append({"messageStop": {"stopReason": reason}})
+    with pytest.raises(ChatError):
+        collect(parse_stream(stream))
+
+
+@pytest.mark.parametrize("raw", ['{"value":false,"value":true}', "[1]", '{"value":NaN}', '{"value":1e500}'])
+def test_malformed_tool_arguments_never_produce_a_note(raw):
+    with pytest.raises(ChatError):
+        list(
+            parse_stream(
+                [
+                    {"contentBlockStart": {"start": {"toolUse": {"name": "note_finding", "toolUseId": "x"}}}},
+                    {"contentBlockDelta": {"delta": {"toolUse": {"input": raw}}}},
+                    {"contentBlockStop": {}},
+                    {"messageStop": {"stopReason": "tool_use"}},
+                ]
+            )
+        )

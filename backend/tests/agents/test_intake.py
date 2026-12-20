@@ -121,7 +121,7 @@ def test_model_failure_gives_no_model_chips_and_intake_continues(child, caregive
 def test_junk_json_is_tolerated(child, caregiver):
     v = make_visit(age=9)
     raw = 'Sure! ```json\n{"convulsions": true, "cough_days": "4", "drowsy": "maybe",}\n``` hope that helps'
-    res = run(v, child, caregiver, "बच्चे को दौरा पड़ा", model=ScriptedModel(raw))
+    res = run(v, child, caregiver, "बच्चे को दौरा पड़ा और चार दिन से खाँसी है", model=ScriptedModel(raw))
     chips = {e.label: e.value for e in res.events if isinstance(e, SuggestionEvent)}
     assert chips == {"danger_signs.convulsions": True, "cough_days": 4}
     res = run(make_visit(age=9), child, caregiver, "xyz", model=ScriptedModel("not json at all"))
@@ -150,3 +150,27 @@ def test_done_when_nothing_askable_left(child, caregiver):
 def test_quote_falls_back_to_whole_answer():
     assert quote_for("danger_signs.convulsions", "हाँ बच्चा ठीक नहीं") == "हाँ बच्चा ठीक नहीं"
     assert quote_for("danger_signs.convulsions", "खाना खाया, झटके आए") == "झटके आए"
+
+
+def test_unsubstantiated_intake_values_are_dropped(child, caregiver):
+    model = ScriptedModel('{"convulsions":true,"cough_days":4,"noisy_breathing":true}')
+    for text in ("बच्चे को दौरा पड़ा", "She has coughing fits", "खाँसी के दौरे", "He whistles while playing"):
+        result = run(make_visit(age=12), child, caregiver, text, model=model)
+        chips = {event.label: event.value for event in result.events if isinstance(event, SuggestionEvent)}
+        assert chips == ({"danger_signs.convulsions": True} if "पड़ा" in text else {})
+
+
+def test_guarded_extra_signs_require_context_and_age(child, caregiver):
+    text = "Haath aur pair thande hain, saans ruk ruk ke chalti hai, baby is moving less."
+    for age in (0, 9):
+        result = run(make_visit(age=age), child, caregiver, text, model=ScriptedModel("{}"))
+        chips = {event.label: event.quote for event in result.events if isinstance(event, SuggestionEvent)}
+        assert chips["red_flags.cold_hands_and_feet"] == "Haath aur pair thande hain"
+        assert chips["red_flags.gasping_or_irregular_breathing"] == "saans ruk ruk ke chalti hai"
+        assert ("infant_signs.reduced_movement" in chips) == (age == 0)
+
+
+def test_direct_duration_is_a_whole_answer():
+    for invalid in ("3.5 days", "4xyz", "3 or 4 days", "9" * 5000, "fever for three days"):
+        assert parse_cough_days(invalid) is None
+    assert parse_cough_days("तीन दिन से") == 3

@@ -66,6 +66,31 @@ def extract_labels(text: str) -> dict[str, Any]:
     return out
 
 
+def _fake_english(cls: str) -> list[str]:
+    """Bilingual fixtures for the local test client only."""
+    if cls in {"REFER_URGENT", "REFER_NOW"}:
+        facility = "a hospital with intensive care" if cls == "REFER_URGENT" else "the hospital"
+        return [
+            "Your child needs urgent care.",
+            f"Take your child to {facility} now.",
+            "Leave immediately and carry this slip.",
+            "Keep your child warm and upright on the way.",
+        ]
+    if cls == "REFER_EVAL":
+        return [
+            "Your child has been coughing for a long time.",
+            "Please visit the primary health centre for a check-up.",
+            "Take your child for a check-up in the next few days.",
+            "If breathing gets harder, go to the hospital immediately.",
+        ]
+    return [
+        "Your child needs treatment and follow-up." if cls == "TREAT" else "You can care for your child at home.",
+        "Follow the nurse's instructions.",
+        "Come back for a check-up as advised.",
+        "If breathing gets harder, go to the hospital immediately.",
+    ]
+
+
 def _slip(facts: dict[str, Any]) -> dict[str, Any]:
     from saans.agents import slip_templates as t  # local import: llm must not depend on agents at import time
 
@@ -85,6 +110,7 @@ def _slip(facts: dict[str, Any]) -> dict[str, Any]:
             None,
         ),
         "family_hi": family,
+        "family_en": _fake_english(cls),
         "care_hi": care,
     }
 

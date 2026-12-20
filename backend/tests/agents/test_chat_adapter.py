@@ -57,15 +57,21 @@ def test_assessment_uses_the_chat_slip(child):
     assert a.nurse_explanation == json.loads(raw)["nurse_explanation"]
 
 
-def test_chat_failure_falls_back_to_the_template(child):
+def _failed(r):
+    a = r.assessment
+    assert a.slip_status == "failed" and a.slip_error and not a.fallback_used
+    assert (a.nurse_explanation, a.mo_note, a.family_hi, a.care_hi) == ("", "", [], [])
+
+
+def test_chat_failure_fails_the_slip_and_keeps_the_class(child):
     visit = make_visit(make_findings(signs=("convulsions",)))
     r = run_assessment(visit, child, ChatModelAdapter(Boom()))
-    assert r.assessment.fallback_used and r.rules.risk_class == RiskClass.REFER_NOW
-    assert "Refer now" in r.assessment.nurse_explanation
-    assert any("model_error" in w for w in r.warnings)
+    _failed(r)
+    assert r.rules.risk_class == RiskClass.REFER_NOW
+    assert "model_error" in r.assessment.slip_error
 
 
-def test_chat_junk_falls_back_to_the_template(child):
+def test_chat_junk_fails_the_slip(child):
     visit = make_visit(make_findings(signs=("convulsions",)))
     r = run_assessment(visit, child, ChatModelAdapter(FakeChatClient([FakeTurn("Sorry, I cannot help")])))
-    assert r.assessment.fallback_used
+    _failed(r)

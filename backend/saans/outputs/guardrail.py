@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import boto3
+from botocore.config import Config
 
 from saans.models.visit import GuardrailResult
 
@@ -42,7 +43,9 @@ class BedrockGuardrail:
         self.guardrail_id = guardrail_id
         self.version = version
         self._client = client or boto3.client(
-            "bedrock-runtime", region_name=region or os.environ.get("AWS_REGION", "ap-southeast-2")
+            "bedrock-runtime",
+            region_name=region or os.environ.get("AWS_REGION", "ap-southeast-2"),
+            config=Config(connect_timeout=1, read_timeout=2, retries={"total_max_attempts": 1}),
         )
 
     def check(self, texts: list[str]) -> GuardrailCheck:
@@ -53,8 +56,10 @@ class BedrockGuardrail:
             source="OUTPUT",
             content=[{"text": {"text": t}} for t in texts if t.strip()],
         )
-        if resp.get("action") != "GUARDRAIL_INTERVENED":
+        if resp.get("action") == "NONE":
             return GuardrailCheck(False)
+        if resp.get("action") != "GUARDRAIL_INTERVENED":
+            raise ValueError("Missing or unknown guardrail action")
         blocked: list[str] = []
         for a in resp.get("assessments", []):
             for key in _POLICY_KEYS:

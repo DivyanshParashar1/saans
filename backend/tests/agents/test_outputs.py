@@ -1,3 +1,5 @@
+import re
+
 import boto3
 import pytest
 from moto import mock_aws
@@ -22,7 +24,8 @@ def aws(monkeypatch):
 
 def test_speech_writes_audio_and_page(aws):
     out = PollySpeech("out").render("V1", ["बच्चे को अस्पताल ले जाइए।"], ["बच्चे को गरम रखिए।"])
-    assert out.audio_key == "visits/V1/family.mp3" and out.family_page_key == "visits/V1/family.html"
+    assert re.fullmatch(r"visits/V1/[a-f0-9]{32}/family\.mp3", out.audio_key)
+    assert out.family_page_key == out.audio_key.removesuffix(".mp3") + ".html"
     s3 = boto3.client("s3", region_name="ap-southeast-2")
     page = s3.get_object(Bucket="out", Key=out.family_page_key)["Body"].read().decode()
     assert "बच्चे को अस्पताल ले जाइए।" in page and "<audio" in page and 'lang="hi"' in page
@@ -79,3 +82,42 @@ def test_question_audio_is_synthesized_once_and_cached(aws, monkeypatch):
     assert url1.split("?")[0] == url2.split("?")[0] != url3.split("?")[0]
     keys = [o["Key"] for o in boto3.client("s3").list_objects_v2(Bucket="out")["Contents"]]
     assert sum(k.startswith("tts/Kajal/") for k in keys) == 2
+
+
+def test_polly_failure_fails_the_family_page(aws, monkeypatch):
+    from saans.agents.assessment import default_deps
+
+    monkeypatch.setenv("OUTPUT_BUCKET", "out")
+    monkeypatch.setenv("GNANI_API_KEY", "test-key")
+    monkeypatch.delenv("GUARDRAIL_ID", raising=False)
+    assert isinstance(speech_from_env(), PollySpeech)
+    renderer = default_deps()["speech"]
+    assert isinstance(renderer, PollySpeech)
+
+    def unavailable(lines):
+        raise TimeoutError("unavailable")
+
+    monkeypatch.setattr(renderer, "synthesize", unavailable)
+    with pytest.raises(TimeoutError):  # no text-only page is published in place of the real one
+        renderer.render("V3", ["हिन्दी"], ["देखभाल"])
+    assert "Contents" not in boto3.client("s3").list_objects_v2(Bucket="out", Prefix="visits/V3/")
+
+
+@pytest.mark.parametrize("response", [{}, {"action": "UNKNOWN"}])
+def test_malformed_guardrail_response_is_never_a_pass(response):
+    with pytest.raises(ValueError):
+        BedrockGuardrail("gid", client=StubBedrock(response)).check(["example"])
+
+
+def test_audio_upload_failure_fails_the_family_page(aws, monkeypatch):
+    speech = PollySpeech("out")
+    put = speech._s3.put_object
+
+    def upload(**kwargs):
+        if kwargs["Key"].endswith(".mp3"):
+            raise TimeoutError
+        return put(**kwargs)
+
+    monkeypatch.setattr(speech._s3, "put_object", upload)
+    with pytest.raises(TimeoutError):
+        speech.render("V4", ["परीक्षण"], [])

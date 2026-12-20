@@ -14,6 +14,7 @@ from typing import Any
 from datagen.prompts.inference import build_extract_messages
 from datagen.util import extract_json
 from saans.agents import IntakeResult
+from saans.agents.evidence import parse_cough_days, supporting_clause
 from saans.agents.questions import ASKABLE_FACTS, BY_FACT, MAX_TURNS, closing, greeting, render
 from saans.llm import ModelClient
 from saans.models.enums import EventType, Speaker, SuggestionStatus
@@ -71,12 +72,6 @@ _YES = {
     "y",
 }
 _NO = {"नहीं", "नही", "ना", "जी नहीं", "जी नही", "नहीं जी", "नही जी", "nahi", "nahin", "nhi", "na", "no", "n"}
-_HI_NUM = {
-    "एक": 1, "दो": 2, "तीन": 3, "चार": 4, "पाँच": 5, "पांच": 5, "छह": 6, "छः": 6, "सात": 7, "आठ": 8,
-    "नौ": 9, "दस": 10, "ek": 1, "do": 2, "teen": 3, "char": 4, "paanch": 5, "panch": 5, "chhe": 6,
-    "saat": 7, "aath": 8, "nau": 9, "das": 10,
-}  # fmt: skip
-_WEEK = r"(हफ्ते|हफ़्ते|सप्ताह|hafte|week)"
 
 
 def _norm(text: str) -> str:
@@ -93,23 +88,6 @@ def bare_yes_no(text: str) -> bool | None:
     return None
 
 
-def parse_cough_days(text: str) -> int | None:
-    """Days from a short answer such as "3 दिन", "तीन दिन से", "दो हफ्ते". None if unclear."""
-    t = text.lower()
-    num: int | None = None
-    weeks = False
-    if m := re.search(rf"(\d+)\s*{_WEEK}?", t):
-        num, weeks = int(m.group(1)), bool(m.group(2))
-    else:
-        for word, n in _HI_NUM.items():
-            if m := re.search(rf"(?<!\w){word}(?!\w)\s*{_WEEK}?", t):
-                num, weeks = n, bool(m.group(1))
-                break
-    if num is None or num > 365:
-        return None
-    return num * 7 if weeks else num
-
-
 def quote_for(fact: str, answer: str) -> str:
     """The clause of the answer that best supports the chip, else the whole answer."""
     stems = _QUOTE_STEMS.get(fact, ())
@@ -118,44 +96,6 @@ def quote_for(fact: str, answer: str) -> str:
         if c and any(s in c.lower() for s in stems):
             return c
     return answer.strip()
-
-
-# What counts as the caregiver mentioning a sign. A sign is "present" when a clause mentions it without a
-# negation, "absent" when the clause mentions it with one. Feeding is special: "doodh nahi pee raha" (not
-# drinking) means the danger sign IS present, so it has its own patterns.
-_NEG_RE = re.compile(
-    r"नहीं|नही|मत\b|(?:^|\s)(?:ना|न)(?:\s|$)|\bnahi\b|\bnahin\b|\bnhi\b|\bna\b|\bno\b|\bnever\b|\bkabhi nahi",
-    re.IGNORECASE,
-)
-_SIGN_RE: dict[str, re.Pattern[str]] = {
-    "danger_signs.convulsions": re.compile(r"झटक|दौर[ाे]|अकड़|jhatk|jhatak|daur[ae]|\bfits?\b|akad", re.I),
-    "danger_signs.lethargic_or_unconscious": re.compile(r"बेहोश|सुस्त|behosh|\bsust", re.I),
-    "danger_signs.stridor_when_calm": re.compile(r"सीटी|\bsiti|\bseeti", re.I),
-    "red_flags.cyanosis": re.compile(r"नील[ेाी]|\bneel[ae]|\bnila|\bblue\b", re.I),
-    "danger_signs.vomits_everything": re.compile(r"सब (?:कुछ )?उल्ट|sab(?: kuch)? ult|har cheez ult", re.I),
-}
-_FEED_RE = re.compile(r"पी|पि[यए]|खा|दूध|\bpee|\bpi[yt]|\bkha|doodh|feed", re.I)
-
-
-def mentions(fact: str, text: str) -> bool | None:
-    """True if the caregiver's words say the sign is present, False if they say it is absent, else None."""
-    found: bool | None = None
-    for clause in _CLAUSE_SPLIT.split(text):
-        c = clause.strip()
-        if not c:
-            continue
-        if fact == "danger_signs.cannot_drink_or_feed":
-            if not _FEED_RE.search(c):
-                continue
-            present = bool(_NEG_RE.search(c))  # "doesn't drink" = sign present
-        elif (pattern := _SIGN_RE.get(fact)) is not None and pattern.search(c):
-            present = not _NEG_RE.search(c)
-        else:
-            continue
-        if present:
-            return True  # any clause saying the sign is there wins
-        found = False
-    return found
 
 
 def parse_extraction(raw: str) -> dict[str, Any]:
@@ -171,7 +111,7 @@ def _clean_value(fact: str, value: Any) -> bool | int | None:
             return None
         try:
             n = int(float(value))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             return None
         return n if 0 <= n <= 365 else None
     if isinstance(value, bool):
@@ -203,6 +143,7 @@ def _suggest(
 ) -> list[SuggestionEvent]:
     """Chips from the caregiver's words. A model failure or junk output gives no model chips, never an error."""
     values: dict[str, bool | int] = {}
+    evidence: dict[str, str] = {}
     try:
         messages = build_extract_messages(text)
         raw = model.generate(messages[0]["content"], messages[1:], max_tokens=250, temperature=0.0)
@@ -210,17 +151,18 @@ def _suggest(
     except Exception:
         log.warning("intake extraction failed; continuing without model suggestions", exc_info=True)
         parsed = {}
-    for key, fact in EXTRACT_TO_FACT.items():
+    proposed = {fact: _clean_value(fact, parsed.get(key)) for key, fact in EXTRACT_TO_FACT.items()}
+    for fact in ASKABLE_FACTS:
         if fact in known:
             continue
-        v = _clean_value(fact, parsed.get(key))
-        said = mentions(fact, text) if fact != "cough_days" else None
-        if said is True:
-            values[fact] = True  # her words name the sign: never let the model turn it into "no" or miss it
-        elif v is False and fact != "cough_days" and said is not False:
-            continue  # a "no" chip needs her words to say no; otherwise the question stays open
-        elif v is not None:
-            values[fact] = v
+        # The trained JSON schema covers only some of the caregiver question bank.
+        # Also catch explicit positive reports when the model omits a sign or is unavailable.
+        # Both sources must pass exactly the same evidence checks as the voice agent.
+        value = proposed.get(fact)
+        if fact != "cough_days" and (quote := supporting_clause(text, fact, True)):
+            values[fact], evidence[fact] = True, quote
+        elif value is not None and (quote := supporting_clause(text, fact, value)):
+            values[fact], evidence[fact] = value, quote
     # A bare yes/no (or a number) only means something next to the question that was asked.
     if target in BY_FACT and target not in values and target not in known:
         if BY_FACT[target].kind == "bool":
@@ -230,7 +172,9 @@ def _suggest(
         elif (n := parse_cough_days(text)) is not None:
             values[target] = n
     return [
-        SuggestionEvent(visit_id=visit.visit_id, label=fact, value=v, quote=quote_for(fact, text))
+        SuggestionEvent(
+            visit_id=visit.visit_id, label=fact, value=v, quote=evidence.get(fact) or quote_for(fact, text)
+        )
         for fact, v in values.items()
     ]
 

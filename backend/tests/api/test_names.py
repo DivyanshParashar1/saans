@@ -1,12 +1,13 @@
 from datetime import timedelta
 
 import boto3
+import pytest
 from botocore.config import Config
 from moto import mock_aws
 
 from saans.ids import utcnow
 from saans.models.enums import RiskClass
-from saans.models.visit import Outputs
+from saans.models.visit import Complaint, Outputs
 from saans.outputs.speech import output_urls
 from tests.api.conftest import ANM, MO
 
@@ -37,11 +38,7 @@ def test_board_and_visit_carry_display_names(api):
     assert board[0]["display"] == {
         "childName": "Aarav",
         "childNameHi": "आरव",
-        "workerName": "Sunita",
-        "workerNameHi": "सुनीता",
-        "workerTitle": "SISTER",
         "fromFacilityName": "Rampur Sub-Centre",
-        "toFacilityName": "Sadar PHC",
     }
     status, v = api.call("GET", f"/visits/{vid}")
     assert v["display"]["workerNameHi"] == "सुनीता" and v["display"]["toFacilityName"] == "Sadar PHC"
@@ -55,13 +52,41 @@ def test_mo_has_hindi_name(api):
     assert api.store.get_worker(MO).name_hi == "मेहता"
 
 
-def test_follow_ups_carry_display(api):
+def test_follow_up_summaries_and_outcomes_exclude_private_visit_data(api, monkeypatch):
     api.agents["risk"] = RiskClass.TREAT
     vid = api.start_visit()
     api.fill_required(vid)
     api.call("POST", f"/visits/{vid}/assess")
-    status, due = api.call("GET", "/follow-ups", query={"date": "2099-01-01"})
-    assert status == 200 and due and due[0]["display"]["childName"] == "Aarav"
+    visit = api.store.get_visit(vid)
+    visit.complaint = Complaint(transcript="private conversation")
+    visit.outputs = Outputs(family_page_key="private-family.html")
+    api.store.save_visit(visit)
+
+    def no_links(_):
+        pytest.fail("follow-up routes must not sign family links")
+
+    monkeypatch.setattr("saans.outputs.speech.output_urls", no_links)
+    date = visit.follow_up.due_date.isoformat()
+    status, due = api.call("GET", "/follow-ups", query={"date": date})
+    assert status == 200 and due == [
+        {
+            "visitId": vid,
+            "version": visit.version,
+            "ageMonths": visit.age_months,
+            "visitDate": visit.visit_date.isoformat(),
+            "rules": {"riskClass": "TREAT"},
+            "display": {"childName": "Aarav", "childNameHi": "आरव", "fromFacilityName": "Rampur Sub-Centre"},
+            "followUp": {"dueDate": date},
+        }
+    ]
+    status, saved = api.call(
+        "POST", f"/visits/{vid}/follow-up", {"outcome": "BETTER", "expectedVersion": due[0]["version"]}
+    )
+    assert status == 200 and set(saved) == {"visitId", "version", "followUp"}
+    assert saved["visitId"] == vid and saved["version"] == visit.version + 1
+    assert set(saved["followUp"]) == {"dueDate", "doneAt", "outcome"}
+    assert saved["followUp"]["dueDate"] == date and saved["followUp"]["outcome"] == "BETTER"
+    assert saved["followUp"]["doneAt"]
 
 
 @mock_aws
@@ -89,6 +114,7 @@ def test_output_urls_are_presigned_https_and_capped(monkeypatch):
 
 def test_visit_outputs_get_urls_when_bucket_set(api, monkeypatch):
     vid = api.start_visit()
+    assert api.call("POST", f"/visits/{vid}/assess", {})[0] == 200
     visit = api.store.get_visit(vid)
     visit.outputs = Outputs(family_page_key="visits/x/family.html", audio_key="visits/x/family.mp3")
     api.store.save_visit(visit)
@@ -99,3 +125,38 @@ def test_visit_outputs_get_urls_when_bucket_set(api, monkeypatch):
     assert v["outputs"]["audioUrl"].startswith("https://")
     monkeypatch.delenv("OUTPUT_BUCKET")
     assert "familyPageUrl" not in api.call("GET", f"/visits/{vid}")[1]["outputs"]
+
+
+@pytest.mark.parametrize(
+    "legacy", ["fallback", "unknown_status", "no_writer", "guardrail_missing", "blocked"]
+)
+def test_unverified_slip_is_hidden_from_nurse_history_and_doctor(api, monkeypatch, legacy):
+    from saans.models.visit import GuardrailResult
+
+    vid = _referred_visit(api)
+    visit = api.store.get_visit(vid)
+    a = visit.assessment
+    a.guardrail = GuardrailResult(action="NONE")
+    if legacy == "fallback":
+        a.fallback_used = True
+    elif legacy == "unknown_status":
+        a.slip_status = ""
+    elif legacy == "no_writer":
+        a.writer_model_id = None
+    elif legacy == "guardrail_missing":
+        a.guardrail = None
+    else:
+        a.guardrail = GuardrailResult(action="GUARDRAIL_INTERVENED")
+    visit.outputs = Outputs(family_page_key="old.html", audio_key="old.mp3")
+    api.store.save_visit(visit)
+    monkeypatch.setenv("AWS_LAMBDA_FUNCTION_NAME", "test-api")
+    monkeypatch.setattr("saans.outputs.speech.output_urls", lambda *_: pytest.fail("signed stale links"))
+    for who in [ANM, MO]:
+        code, data = api.call("GET", f"/visits/{vid}", who=who)
+        assert code == 200 and "outputs" not in data
+        assert data["rules"]["riskClass"] == "REFER_URGENT"
+        assert data["assessment"]["slipStatus"] == "failed"
+        assert not any(data["assessment"][k] for k in ("moNote", "nurseExplanation", "familyHi", "careHi"))
+    code, rows = api.call("GET", f"/children/{visit.child_id}/visits")
+    assert code == 200 and "outputs" not in rows[0] and not rows[0]["assessment"]["familyHi"]
+    assert api.store.get_visit(vid).assessment.mo_note == a.mo_note

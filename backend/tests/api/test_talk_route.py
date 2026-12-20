@@ -14,8 +14,10 @@ from saans.api import app
 from saans.api.local import seed
 from saans.chat import ToolCall
 from saans.chat.fake import FakeChatClient, FakeTurn
+from saans.models.enums import EventType
 from saans.outputs import speech
 
+REAL_REPLY_AUDIO = speech.reply_audio
 ANM = "dev-anm-sunita"
 CONVULSIONS = "danger_signs.convulsions"
 
@@ -74,10 +76,6 @@ def note(fact=CONVULSIONS, value=True, quote="fits"):
     return FakeTurn("", [ToolCall("n1", "note_finding", {"fact": fact, "value": value, "quote": quote})])
 
 
-def confirm(fact=CONVULSIONS, ok=True):
-    return FakeTurn("", [ToolCall("c1", "confirm_finding", {"fact": fact, "confirmed": ok})])
-
-
 def test_start_returns_the_contract_shape(t):
     vid = t.visit()
     t.script(FakeTurn("Hello Kavita, I am Saans Didi. What is troubling Aarav?"))
@@ -85,12 +83,12 @@ def test_start_returns_the_contract_shape(t):
     status, out = t.talk(vid)
     assert status == 200
     assert set(out) == {
-        "visit", "language", "transcript", "heard", "reply", "replyAudioBase64", "understood", "missing",
-        "done", "timings", "error",
+        "visit", "language", "transcript", "heard", "reply", "replyAudioBase64", "replyAudioError",
+        "understood", "missing", "done", "timings", "error",
     }  # fmt: skip
     assert out["language"] == "en" and out["heard"] is True and out["transcript"] is None
     assert out["reply"]["text"].startswith("Hello Kavita") and out["reply"]["eventId"]
-    assert base64.b64decode(out["replyAudioBase64"]) == b"ID3-mp3"
+    assert base64.b64decode(out["replyAudioBase64"]) == b"ID3-mp3" and out["replyAudioError"] is None
     assert out["understood"] == [] and out["done"] is False and out["error"] is None
     assert "danger_signs.convulsions" in out["missing"] and "breath_rate" not in out["missing"]
     assert set(out["timings"]) == {"sttMs", "chatMs", "ttsMs", "totalMs"}
@@ -121,8 +119,8 @@ def test_note_then_confirm_writes_the_finding_with_its_source(t):
     assert out["understood"][0]["status"] == "PENDING" and out["understood"][0]["quote"] == "fits"
     assert out["visit"]["findings"]["dangerSigns"] == {}
 
-    t.script(confirm(), FakeTurn("Thank you. Is he very sleepy?"))
-    out = t.talk(vid, {"text": "haan"})[1]
+    t.script(FakeTurn("Thank you. Is he very sleepy?"))
+    out = t.talk(vid, {"text": "haan", "heardEventId": out["reply"]["eventId"]})[1]
     assert out["understood"][0]["status"] == "CONFIRMED" and CONVULSIONS not in out["missing"]
     finding = out["visit"]["findings"]["dangerSigns"]["convulsions"]
     assert finding["value"] is True and finding["source"] == "AGENT_SUGGESTED_CONFIRMED"
@@ -139,10 +137,60 @@ def test_a_clear_no_dismisses(t):
     t.script(FakeTurn("Hello."))
     t.talk(vid)
     t.script(note(), FakeTurn("So he had fits, is that right?"))
-    t.talk(vid, {"text": "fits"})
-    t.script(confirm(ok=False), FakeTurn("Alright."))
-    out = t.talk(vid, {"text": "नहीं"})[1]
+    readback = t.talk(vid, {"text": "he had fits"})[1]["reply"]
+    t.script(FakeTurn("Alright."))
+    out = t.talk(vid, {"text": "नहीं", "heardEventId": readback["eventId"]})[1]
     assert out["understood"][0]["status"] == "DENIED" and CONVULSIONS in out["missing"]
+
+
+@pytest.mark.parametrize("playback", ["absent", "stale", "suggestion", "interrupted", "language_switch"])
+@pytest.mark.parametrize("text", ["yes", "no"])
+def test_only_a_fully_heard_current_readback_can_settle_a_suggestion(t, playback, text):
+    vid = t.visit()
+    t.script(FakeTurn("Hello."))
+    greeting = t.talk(vid)[1]["reply"]
+    t.script(note())
+    out = t.talk(vid, {"text": "he had fits"})[1]
+    reply_id = out["reply"]["eventId"]
+    body = {"text": text}
+    if playback == "stale":
+        body["heardEventId"] = greeting["eventId"]
+    elif playback == "suggestion":
+        body["heardEventId"] = out["understood"][0]["eventId"]
+    elif playback == "interrupted":
+        body["heardEventId"] = reply_id
+        body["interrupted"] = {"eventId": reply_id, "playedChars": 0}
+    elif playback == "language_switch":
+        body.update(heardEventId=reply_id, language="hi")
+    t.script(FakeTurn("Is he drinking?"))
+    status, result = t.talk(vid, body)
+    assert status == 200
+    assert result["understood"][0]["status"] == "PENDING"
+    assert result["visit"]["findings"]["dangerSigns"] == {}
+    assert CONVULSIONS in result["missing"]
+    if playback == "interrupted":
+        assert result["visit"]["intake"]["interrupted"] == {reply_id: 0}
+
+
+def test_readback_cannot_overwrite_a_nurse_edit_between_turns(t):
+    vid = t.visit()
+    t.script(FakeTurn("Hello."))
+    t.talk(vid)
+    t.script(note())
+    reply = t.talk(vid, {"text": "he had fits"})[1]["reply"]
+    status, _ = t.call(
+        "PATCH",
+        f"/visits/{vid}/findings",
+        {"field": "dangerSigns.convulsions", "value": False, "source": "CAREGIVER_ANSWER"},
+    )
+    assert status == 200
+    t.script(FakeTurn("Is he drinking?"))
+    status, result = t.talk(vid, {"text": "yes", "heardEventId": reply["eventId"]})
+    assert status == 200
+    finding = result["visit"]["findings"]["dangerSigns"]["convulsions"]
+    assert finding["value"] is False and finding["source"] == "CAREGIVER_ANSWER"
+    edits = t.call("GET", f"/visits/{vid}/events?type=EDIT")[1]
+    assert all(e["by"] != "caregiver:readback" for e in edits)
 
 
 def test_english_and_hindi_turns_are_stored_in_their_own_field(t):
@@ -214,7 +262,7 @@ def test_silence_is_not_heard(t):
     assert t.call("GET", f"/visits/{vid}/events?type=TURN")[1] == []
 
 
-def test_chat_failure_gives_the_bank_question_and_the_visit_continues(t):
+def test_chat_failure_is_a_503_and_saves_nothing(t):
     vid = t.visit()
 
     class Down:
@@ -226,22 +274,45 @@ def test_chat_failure_gives_the_bank_question_and_the_visit_continues(t):
             raise ChatError("down")
 
     t.chat = Down()
-    out = t.talk(vid, {"text": "he coughs"})[1]
-    assert out["error"] == "chat_unavailable" and out["done"] is False
-    assert out["reply"]["text"] == "Is the child unable to drink or eat anything?"
+    before = t.store.get_visit(vid).version
+    status, out = t.talk(vid, {"text": "he coughs"})
+    assert status == 503 and out["error"]["code"] == "CHAT_UNAVAILABLE" and "down" in out["error"]["message"]
+    assert t.store.get_visit(vid).version == before and not t.store.events(vid, EventType.TURN)
     t.script(FakeTurn("Okay. Has he had fits?"))
-    assert t.talk(vid, {"text": "no"})[1]["error"] is None
+    status, out = t.talk(vid, {"text": "he coughs"})  # the same words, sent again once the model is back
+    assert status == 200 and out["error"] is None and out["reply"]["text"] == "Okay. Has he had fits?"
 
 
-def test_unconfigured_chat_provider_also_falls_back(t):
+def test_rejected_model_reply_is_a_502(t):
+    vid = t.visit()
+    t.script(FakeTurn("Pneumonia? Maybe."), FakeTurn("Serious infection. Ok?"))
+    status, out = t.talk(vid, {"text": "he coughs"})
+    assert status == 502 and out["error"]["code"] == "CHAT_REPLY_REJECTED"
+
+
+def test_unconfigured_chat_provider_is_a_503(t):
     vid = t.visit()
 
     def boom(*a, **k):
         raise RuntimeError("bad config")
 
     t.mp.setattr("saans.chat.config.get_chat_client", boom)
-    out = t.talk(vid, {"text": "he coughs"})[1]
-    assert out["error"] == "chat_unavailable" and out["reply"]["text"]
+    status, out = t.talk(vid, {"text": "he coughs"})
+    assert (
+        status == 503
+        and out["error"]["code"] == "CHAT_UNAVAILABLE"
+        and "bad config" in out["error"]["message"]
+    )
+
+
+def test_fake_chat_provider_is_refused_in_lambda(monkeypatch):
+    from saans.chat import ChatError
+    from saans.chat.config import get_chat_client
+
+    with pytest.raises(ChatError):
+        get_chat_client({"AWS_LAMBDA_FUNCTION_NAME": "api"})
+    with pytest.raises(ChatError):
+        get_chat_client({"AWS_LAMBDA_FUNCTION_NAME": "api", "CHAT_PROVIDER": "fake"})
 
 
 def test_interrupted_is_remembered_and_cut_in_the_history(t):
@@ -292,6 +363,8 @@ def test_finishing_moves_the_visit_to_exam(t):
     [
         {"text": ""},
         {"text": 5},
+        {"text": "yes", "heardEventId": 1},
+        {"text": "yes", "heardEventId": ""},
         {"language": "fr"},
         {"language": 1},
         {"audioBase64": ""},
@@ -326,7 +399,7 @@ class FakePolly:
         return {"AudioStream": io.BytesIO(b"mp3-bytes")}
 
 
-def test_reply_audio_uses_kajal_generative_and_the_language(monkeypatch):
+def test_reply_audio_uses_kajal_neural_and_the_language(monkeypatch):
     monkeypatch.delenv("POLLY_ENGINE", raising=False)
     polly = FakePolly()
     s = speech.PollySpeech("bucket", polly=polly, s3=object())
@@ -335,23 +408,92 @@ def test_reply_audio_uses_kajal_generative_and_the_language(monkeypatch):
     en, hi = polly.calls
     assert (en["VoiceId"], en["Engine"], en["LanguageCode"], en["OutputFormat"]) == (
         "Kajal",
-        "generative",
+        "neural",
         "en-IN",
         "mp3",
     )
     assert hi["LanguageCode"] == "hi-IN"
-    monkeypatch.setenv("POLLY_ENGINE", "neural")
+    monkeypatch.setenv("POLLY_ENGINE", "generative")
     speech.reply_audio("Hello", "en", s)
-    assert polly.calls[-1]["Engine"] == "neural"
+    assert polly.calls[-1]["Engine"] == "generative"
 
 
-def test_reply_audio_is_none_when_off_or_failing(monkeypatch):
+def test_reply_audio_is_none_only_when_off_and_raises_when_failing(monkeypatch):
     monkeypatch.delenv("OUTPUT_BUCKET", raising=False)
+    monkeypatch.delenv("GNANI_API_KEY", raising=False)
     assert speech.reply_audio("Hello", "en") is None
 
     class Broken(FakePolly):
         def synthesize_speech(self, **kw):
             raise RuntimeError("throttled")
 
-    assert speech.reply_audio("Hello", "en", speech.PollySpeech("b", polly=Broken(), s3=object())) is None
+    with pytest.raises(RuntimeError):
+        speech.reply_audio("Hello", "en", speech.PollySpeech("b", polly=Broken(), s3=object()))
     assert speech.reply_audio("", "en") is None
+
+
+def test_voice_failure_is_reported_with_the_reply(t, monkeypatch):
+    vid = t.visit()
+    t.script(FakeTurn("Hello. What is troubling Aarav?"))
+
+    def broken(*a, **k):
+        raise RuntimeError("throttled")
+
+    monkeypatch.setattr("saans.outputs.speech.reply_audio", broken)
+    status, out = t.talk(vid)
+    assert status == 200 and out["reply"]["text"] and out["replyAudioBase64"] is None
+    assert out["replyAudioError"] == "voice failed: RuntimeError"
+
+
+def test_native_voice_skips_server_tts(t, monkeypatch):
+    vid = t.visit()
+    t.script(FakeTurn("नमस्ते।"))
+    monkeypatch.setattr(speech, "reply_audio", lambda *_: pytest.fail("server TTS was called"))
+    status, out = t.talk(vid, {"language": "hi", "replyAudio": False})
+    assert status == 200 and out["reply"]["text"] and out["replyAudioBase64"] is None
+
+
+def test_cloud_voice_uses_gnani_for_audio_and_polly_for_reply(t, monkeypatch):
+    vid = t.visit()
+    monkeypatch.setenv("GNANI_API_KEY", "only-gnani")
+    calls = []
+
+    def recognize(self, wav, language):
+        assert self.api_key == "only-gnani" and wav.startswith(b"RIFF")
+        calls.append(("gnani", language))
+        return stt.Transcript("he coughs", "gnani", 10)
+
+    def play(self, text, language):
+        calls.append(("polly", language))
+        return b"ID3reply"
+
+    monkeypatch.setattr(stt.GnaniTranscriber, "transcribe", recognize)
+    monkeypatch.setattr(speech.PollySpeech, "reply_mp3", play)
+    monkeypatch.setattr(speech, "reply_audio", REAL_REPLY_AUDIO)
+    monkeypatch.setenv("OUTPUT_BUCKET", "out")
+    t.script(FakeTurn("I see. Is he drinking?"))
+    status, out = t.call("POST", f"/visits/{vid}/talk/voice", {"audioBase64": wav_b64()})
+    assert status == 200 and out["transcript"] == "he coughs"
+    assert calls == [("gnani", "en"), ("polly", "en")]
+    assert base64.b64decode(out["replyAudioBase64"]) == b"ID3reply"
+    assert "only-gnani" not in json.dumps(out)
+
+
+def test_missing_gnani_never_substitutes_a_fake_or_changes_the_visit(t, monkeypatch):
+    vid = t.visit()
+    monkeypatch.delenv("GNANI_API_KEY", raising=False)
+    monkeypatch.delenv("GNANI_SECRET_ID", raising=False)
+    before = t.call("GET", f"/visits/{vid}")[1]
+    status, out = t.call("POST", f"/visits/{vid}/talk/voice", {"audioBase64": wav_b64()})
+    assert status == 200 and out["error"] == "speech_unavailable"
+    assert t.call("GET", f"/visits/{vid}")[1] == before
+
+
+def test_polly_read_aloud(t):
+    path = "/voice/polly"
+    for text in ("", " ", "a" * 2901):
+        assert t.call("POST", path, {"text": text, "language": "hi"})[0] == 400
+    body = {"text": "नमस्ते", "language": "hi"}
+    assert t.call("POST", path, body)[0] == 503
+    t.audio = b"ID3"
+    assert t.call("POST", path, body) == (200, {"audioBase64": "SUQz"})

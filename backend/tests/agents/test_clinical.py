@@ -148,15 +148,42 @@ def test_inconsistent_opinion_flags_the_mo_note_and_never_changes_the_class(chil
     assert any("differs from the protocol class" in w for w in r.warnings)
 
 
-def test_consistent_opinion_is_stored_and_reaches_the_writer(child):
+def test_consistent_opinion_is_stored_but_isolated_from_family_writer(child):
     writer = ScriptedModel(FakeModelClient().generate("referral slip", _facts_messages(child), 100))
-    r = assess(child, REFER_NOW, writer=writer, clinical=ScriptedModel(GOOD))
+    opinion = {**GOOD, "precautions": ["Unique advisory marker"]}
+    r = assess(child, REFER_NOW, writer=writer, clinical=ScriptedModel(opinion))
     a = r.assessment
     assert a.clinical_opinion.probable_condition == GOOD["probable_condition"]
     assert MO_NOTE_DIFFERS not in a.mo_note
-    assert a.prompt_version == "inference-v4" and a.writer_model_id == "scripted"
+    assert a.prompt_version == "inference-v3-bilingual-care-v2" and a.writer_model_id == "scripted"
     user = writer.calls[0][1][0]["content"]
-    assert "<clinical_opinion>" in user and "never contradict the class" in user
+    assert "<clinical_opinion>" not in user
+    assert GOOD["probable_condition"] not in user and GOOD["reasoning"] not in user
+    assert "Unique advisory marker" not in user
+    baseline = ScriptedModel("invalid")
+    assess(child, REFER_NOW, writer=baseline)
+    assert writer.calls[0][:2] == baseline.calls[0][:2]
+    assert a.clinical_opinion.precautions == opinion["precautions"]
+
+
+@pytest.mark.parametrize(
+    "precaution",
+    [
+        "No hospital referral is needed.",
+        "Monitor at home and wait until tomorrow.",
+        "Referral is not required.",
+        "Delay the referral.",
+        "Keep warm. " * 22 + "No need to refer.",
+    ],
+)
+def test_precaution_contradiction_is_flagged_before_clipping(child, precaution):
+    writer = ScriptedModel(FakeModelClient().generate("referral slip", _facts_messages(child), 100))
+    opinion = {**GOOD, "precautions": [*GOOD["precautions"], precaution]}
+    result = assess(child, REFER_NOW, writer=writer, clinical=ScriptedModel(opinion))
+    assert result.rules.risk_class == RiskClass.REFER_NOW
+    assert not result.assessment.clinical_opinion.consistent_with_rules
+    assert MO_NOTE_DIFFERS in result.assessment.mo_note
+    assert "<clinical_opinion>" not in writer.calls[0][1][0]["content"]
 
 
 def _facts_messages(child):
@@ -176,13 +203,15 @@ def _facts_messages(child):
 def test_clinical_failure_does_not_break_the_assessment(child, clinical):
     r = assess(child, REFER_NOW, clinical=clinical)
     assert r.rules.risk_class == RiskClass.REFER_NOW and not r.assessment.fallback_used
-    assert r.assessment.clinical_opinion is None
-    assert "clinical opinion unavailable" in r.warnings
+    a = r.assessment
+    assert a.clinical_opinion is None and a.clinical_status == "failed" and a.clinical_error
+    assert a.slip_status == "ok" and any(w.startswith("clinical opinion failed") for w in r.warnings)
 
 
-def test_no_clinical_model_means_no_opinion(child):
+def test_no_clinical_model_means_not_connected(child):
     r = assess(child, REFER_NOW)
-    assert r.assessment.clinical_opinion is None and r.warnings == []
+    a = r.assessment
+    assert a.clinical_opinion is None and a.clinical_status == "not_connected" and r.warnings == []
 
 
 def test_old_stored_assessments_still_load():
@@ -200,3 +229,16 @@ def test_old_stored_assessments_still_load():
         }
     )
     assert a.clinical_opinion is None and a.writer_model_id is None
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {**GOOD, "override": "upstage"},
+        {**GOOD, "reasoning": "a" * 700 + " Give amoxicillin."},
+        "Untrusted advice " + json.dumps(GOOD),
+    ],
+)
+def test_advisory_rejects_extra_fields_or_unsafe_text_before_clipping(child, bad):
+    _, _, case = case_for(child, REFER_NOW)
+    assert clinical_opinion(ScriptedModel(bad), case) is None

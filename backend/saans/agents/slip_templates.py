@@ -1,4 +1,4 @@
-"""Template slip text: the safe fallback when the model fails or breaks a safety check.
+"""Vetted care vocabulary and protocol reference strings. Full examples are for test fixtures only.
 
 Family and care lines are fixed Hindi sentences. Care lines are the Hindi of the vetted English care list
 (``datagen.classinfo.care_actions``), so nothing outside that list can reach a family. English text is built
@@ -79,6 +79,11 @@ _PRIORITY = (
     "Go to the PHC",
 )
 _DANGER_RETURN_PREFIX = "Come back or go to hospital"
+
+# Additional permitted wording of follow-up intervals in generated family text.
+FOLLOW_UP_VARIANTS_HI = {
+    "TREAT": ("2 दिन बाद फॉलो-अप के लिए स्वास्थ्य केंद्र वापस आइए।",),
+}
 
 FAMILY_HI: dict[str, list[str]] = {
     "REFER_URGENT": [

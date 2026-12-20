@@ -1,0 +1,263 @@
+# Synthetic regression scenarios for the repository protocol. No clinical patient data.
+# Every omitted sign is explicitly absent in the simulated nurse examination.
+- id: routine-01
+  description: First day of cough, no measured abnormalities.
+  age_months: 27
+  sex: M
+  mother_says: ["आज पहली बार खाँस रहा है, सुबह उठने के बाद से।"]
+  cough_days: 1
+  measurements: {breath_rate: 26, spo2: 99, weight_kg: 12.1}
+  expected: {class: HOME_CARE, chips: {cough_days: 1}, escalations: []}
+
+- id: routine-02
+  description: Thirteen days is still below the prolonged cough boundary.
+  age_months: 44
+  mother_says: ["Khansi ko 13 din ho gaye, raat ko zyada hoti hai."]
+  cough_days: 13
+  measurements: {breath_rate: 32, spo2: 96, weight_kg: 14.8}
+  expected: {class: HOME_CARE, chips: {cough_days: 13}, escalations: []}
+
+- id: routine-03
+  description: Fourteen days with the same measurements as routine-02.
+  age_months: 44
+  mother_says: ["आज पूरे चौदह दिन हो गए, खाँसी अभी भी है।"]
+  cough_days: 14
+  measurements: {breath_rate: 32, spo2: 96, weight_kg: 14.8}
+  expected: {class: REFER_EVAL, chips: {cough_days: 14}, escalations: []}
+
+- id: routine-04
+  description: Two weeks expressed conversationally, feeding well.
+  age_months: 8
+  sex: M
+  mother_says: ["Do hafte se khansi chal rahi hai.", "Doodh araam se pee leta hai."]
+  cough_days: 14
+  measurements: {breath_rate: 41, spo2: 98, weight_kg: 8.1}
+  expected: {class: REFER_EVAL, chips: {cough_days: 14, cannot_drink_or_feed: false}, escalations: []}
+
+- id: routine-05
+  description: A long cough without another fired rule.
+  age_months: 49
+  mother_says: ["दीदी, स्कूल से भी छुट्टी ली है। चार हफ़्ते से खाँस रही है।"]
+  cough_days: 28
+  measurements: {breath_rate: 31, spo2: 97, weight_kg: 16.2}
+  expected: {class: REFER_EVAL, chips: {cough_days: 28}, escalations: []}
+
+- id: routine-06
+  description: Two months completed, one breath below 50.
+  age_months: 2
+  mother_says: ["बस दो दिन से खाँसी है। दूध अच्छे से पी रही है।"]
+  cough_days: 2
+  measurements: {breath_rate: 49, spo2: 98, weight_kg: 5.0}
+  expected: {class: HOME_CARE, chips: {cough_days: 2, cannot_drink_or_feed: false}, escalations: [RECHECK_BREATH_COUNT]}
+
+- id: routine-07
+  description: At two months 50 breaths reaches the older infant threshold.
+  age_months: 2
+  sex: M
+  mother_says: ["Do din se khaans raha hai. Aaj saans tez lag rahi hai."]
+  cough_days: 2
+  measurements: {breath_rate: 50, spo2: 98, weight_kg: 5.1}
+  expected: {class: TREAT, chips: {cough_days: 2}, escalations: [RECHECK_BREATH_COUNT]}
+
+- id: routine-08
+  description: Eleven months at 49 breaths with denial of fits.
+  age_months: 11
+  sex: M
+  mother_says: ["खाँसी पाँच दिन से है।", "नहीं, इस बार कोई दौरा नहीं पड़ा।"]
+  cough_days: 5
+  measurements: {breath_rate: 49, spo2: 96, weight_kg: 9.4}
+  expected: {class: HOME_CARE, chips: {cough_days: 5, convulsions: false}, escalations: [RECHECK_BREATH_COUNT]}
+
+- id: routine-09
+  description: Eleven months exactly at 50 breaths.
+  age_months: 11
+  mother_says: ["Isko 5 din se khansi hai, neend bhi toot jaati hai."]
+  cough_days: 5
+  measurements: {breath_rate: 50, spo2: 96, weight_kg: 9.4}
+  expected: {class: TREAT, chips: {cough_days: 5}, escalations: [RECHECK_BREATH_COUNT]}
+
+- id: routine-10
+  description: One-year-old just below the 40 boundary.
+  age_months: 12
+  mother_says: ["तीन दिन से खाँसी है, उल्टी बिल्कुल नहीं हुई।"]
+  cough_days: 3
+  measurements: {breath_rate: 39, spo2: 97, weight_kg: 9.2}
+  expected: {class: HOME_CARE, chips: {cough_days: 3, vomits_everything: false}, escalations: [RECHECK_BREATH_COUNT]}
+
+- id: routine-11
+  description: First birthday changes the threshold to 40.
+  age_months: 12
+  sex: M
+  mother_says: ["Kal iska pehla birthday tha. Khansi ko 3 din hue."]
+  cough_days: 3
+  measurements: {breath_rate: 40, spo2: 97, weight_kg: 9.2}
+  expected: {class: TREAT, chips: {cough_days: 3}, escalations: [RECHECK_BREATH_COUNT]}
+
+- id: routine-12
+  description: Same count as routine-11, one month younger.
+  age_months: 11
+  sex: M
+  mother_says: ["तीन दिन से खाँसता है। अभी एक साल का नहीं हुआ।"]
+  cough_days: 3
+  measurements: {breath_rate: 40, spo2: 97, weight_kg: 9.2}
+  expected: {class: HOME_CARE, chips: {cough_days: 3}, escalations: []}
+
+- id: routine-13
+  description: Oxygen 93 alone prompts a recheck without referral.
+  age_months: 31
+  mother_says: ["6 din ho gaye khansi ko, kabhi kabhi naak bhi behti hai."]
+  cough_days: 6
+  measurements: {breath_rate: 29, spo2: 93, weight_kg: 12.7}
+  expected: {class: HOME_CARE, chips: {cough_days: 6}, escalations: [RECHECK_SPO2]}
+
+- id: routine-14
+  description: Oxygen 92 crosses the inclusive referral threshold.
+  age_months: 31
+  mother_says: ["छह दिन से खाँसी है, दिन में भी होती है।"]
+  cough_days: 6
+  measurements: {breath_rate: 29, spo2: 92, weight_kg: 12.7}
+  expected: {class: REFER_NOW, chips: {cough_days: 6}, escalations: [RECHECK_SPO2]}
+
+- id: routine-15
+  description: Oxygen 90 with normal count and short cough.
+  age_months: 7
+  sex: M
+  mother_says: ["Aaj doosra din hai khansi ka. Doodh peeta hai."]
+  cough_days: 2
+  measurements: {breath_rate: 37, spo2: 90, weight_kg: 7.6}
+  expected: {class: REFER_NOW, chips: {cough_days: 2, cannot_drink_or_feed: false}, escalations: [RECHECK_SPO2]}
+
+- id: routine-16
+  description: Oxygen 89 is below the recheck band but still triggers referral.
+  age_months: 38
+  sex: M
+  mother_says: ["जब लेटता है तो ज़्यादा खाँसता है।", "आठ दिन से है।"]
+  cough_days: 8
+  measurements: {breath_rate: 35, spo2: 89, weight_kg: 13.8}
+  expected: {class: REFER_NOW, chips: {cough_days: 8}, escalations: []}
+
+- id: routine-17
+  description: Oxygen 94 and 42 breaths test opposite edges of the recheck bands.
+  age_months: 23
+  mother_says: ["4 din se khansi hai. Ulti nahi kar rahi."]
+  cough_days: 4
+  measurements: {breath_rate: 42, spo2: 94, weight_kg: 10.9}
+  expected: {class: TREAT, chips: {cough_days: 4, vomits_everything: false}, escalations: [RECHECK_BREATH_COUNT]}
+
+- id: routine-18
+  description: Both measurements need rechecking, only breathing meets its threshold.
+  age_months: 5
+  mother_says: ["खाँसी सात दिन से है। आज जल्दी-जल्दी साँस ले रही है।"]
+  cough_days: 7
+  measurements: {breath_rate: 51, spo2: 93, weight_kg: 6.6}
+  expected: {class: TREAT, chips: {cough_days: 7}, escalations: [RECHECK_BREATH_COUNT, RECHECK_SPO2]}
+
+- id: routine-19
+  description: Low oxygen wins over fast breathing and prolonged cough.
+  age_months: 16
+  sex: M
+  mother_says: ["खाँसी को पंद्रह दिन हो गए, अब तो साँस भी तेज़ है।"]
+  cough_days: 15
+  measurements: {breath_rate: 41, spo2: 92, weight_kg: 10.6}
+  expected: {class: REFER_NOW, chips: {cough_days: 15}, escalations: [RECHECK_BREATH_COUNT, RECHECK_SPO2]}
+
+- id: routine-20
+  description: Fast breathing takes priority over duration alone.
+  age_months: 46
+  mother_says: ["Didi, bees din se khansi hai, paani pee leti hai."]
+  cough_days: 20
+  measurements: {breath_rate: 46, spo2: 97, weight_kg: 15.0}
+  expected: {class: TREAT, chips: {cough_days: 20, cannot_drink_or_feed: false}, escalations: []}
+
+- id: routine-21
+  description: Nurse observes chest indrawing despite a quiet caregiver report.
+  age_months: 18
+  mother_says: ["खाँसी है दीदी, कब शुरू हुई ठीक से याद नहीं।"]
+  cough_days: 4
+  measurements: {breath_rate: 34, spo2: 96, weight_kg: 10.4, chest_indrawing: true}
+  expected: {class: REFER_NOW, chips: {}, escalations: [], notes: "Worker establishes duration separately."}
+
+- id: routine-22
+  description: Fast breathing plus chest indrawing and a long cough.
+  age_months: 10
+  sex: M
+  mother_says: ["दो हफ़्तों से बेटा खाँस रहा है। अब पसलियाँ भी चलती हैं।"]
+  cough_days: 14
+  measurements: {breath_rate: 55, spo2: 97, weight_kg: 8.8, chest_indrawing: true}
+  expected: {class: REFER_NOW, chips: {cough_days: 14}, escalations: []}
+
+- id: routine-23
+  description: Prematurity adds medical officer discussion to treatment.
+  age_months: 9
+  mother_says: ["समय से पहले पैदा हुई थी। अभी तीन दिन से खाँस रही है।"]
+  cough_days: 3
+  measurements: {breath_rate: 54, spo2: 96, weight_kg: 7.1}
+  conditions: [premature]
+  expected: {class: TREAT, chips: {cough_days: 3}, escalations: [DISCUSS_WITH_MO]}
+
+- id: routine-24
+  description: Recorded heart disease and count on the lower treatment boundary.
+  age_months: 29
+  sex: M
+  mother_says: ["Dil ka ilaaj chalta hai. Khansi 9 din se hai."]
+  cough_days: 9
+  measurements: {breath_rate: 40, spo2: 98, weight_kg: 11.3}
+  conditions: [heart_disease]
+  expected: {class: TREAT, chips: {cough_days: 9}, escalations: [DISCUSS_WITH_MO, RECHECK_BREATH_COUNT]}
+
+- id: routine-25
+  description: Prior pneumonia admission raises both history and discussion flags.
+  age_months: 34
+  mother_says: ["पिछली बार निमोनिया में भर्ती हुई थी। इस बार छह दिन से खाँसी है।"]
+  cough_days: 6
+  measurements: {breath_rate: 45, spo2: 95, weight_kg: 12.8}
+  conditions: [previous_pneumonia_admission]
+  expected: {class: TREAT, chips: {cough_days: 6}, escalations: [HISTORY_RISK, DISCUSS_WITH_MO]}
+
+- id: routine-26
+  description: Historical malnutrition is distinct from a current danger sign.
+  age_months: 20
+  sex: M
+  mother_says: ["Pehle poshan kendra mein tha. Ab 4 din se khansi hai."]
+  cough_days: 4
+  measurements: {breath_rate: 48, spo2: 96, weight_kg: 10.2}
+  conditions: [severe_malnutrition_history]
+  expected: {class: TREAT, chips: {cough_days: 4}, escalations: [DISCUSS_WITH_MO]}
+
+- id: routine-27
+  description: Prior admission must not downgrade a referral to treatment.
+  age_months: 36
+  mother_says: ["पहले निमोनिया हुआ था। खाँसी इस बार दो दिन से है, पानी भी नहीं पी पा रही।"]
+  cough_days: 2
+  measurements: {breath_rate: 44, spo2: 95, weight_kg: 13.0}
+  conditions: [previous_pneumonia_admission, heart_disease]
+  signs_present: [cannot_drink_or_feed]
+  expected: {class: REFER_NOW, chips: {cough_days: 2, cannot_drink_or_feed: true}, escalations: [HISTORY_RISK]}
+
+- id: routine-28
+  description: Last month in scope with prolonged cough and a history of prematurity.
+  age_months: 59
+  sex: M
+  mother_says: ["Agle mahine paanch saal ka hoga. Satrah din se khaans raha hai."]
+  cough_days: 17
+  measurements: {breath_rate: 25, spo2: 97, weight_kg: 17.7}
+  conditions: [premature]
+  expected: {class: REFER_EVAL, chips: {cough_days: 17}, escalations: []}
+
+- id: routine-29
+  description: Fifth birthday excludes a case otherwise identical to routine-28.
+  age_months: 60
+  sex: M
+  mother_says: ["आज पाँच साल पूरे हुए हैं। खाँसी को सत्रह दिन हो गए।"]
+  cough_days: 17
+  measurements: {breath_rate: 25, spo2: 97, weight_kg: 17.7}
+  conditions: [premature]
+  expected: {class: OUT_OF_SCOPE, chips: {cough_days: 17}, escalations: []}
+
+- id: routine-30
+  description: Outside the supported age range even with readings near both boundaries.
+  age_months: 72
+  mother_says: ["छह साल की है। दो दिन से खाँसी है।", "झटके नहीं आए।"]
+  cough_days: 2
+  measurements: {breath_rate: 40, spo2: 93, weight_kg: 20.6}
+  expected: {class: OUT_OF_SCOPE, chips: {cough_days: 2, convulsions: false}, escalations: []}

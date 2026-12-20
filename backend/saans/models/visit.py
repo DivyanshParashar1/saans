@@ -6,6 +6,8 @@ fields so the GSIs never drift from the data. They are absent (sparse) when ther
 
 from __future__ import annotations
 
+import math
+import os
 from datetime import date, datetime, timedelta
 from typing import Any, Generic, Literal, TypeVar
 
@@ -33,6 +35,19 @@ T = TypeVar("T")
 
 # Findings the rules engine cannot run without (age comes from the child's date of birth).
 REQUIRED_FINDINGS = ("weight_kg", "temp_c", "spo2", "breath_rate", "cough_days")
+
+
+def measurement_error(field: str, value: int | float) -> str | None:
+    """Input constraints, shared by PATCH and review of older records."""
+    if isinstance(value, float) and not math.isfinite(value):
+        return "must be finite"
+    if value < 0:
+        return "must not be negative"
+    if field == "spo2" and value > 100:
+        return "must be within 0..100"
+    if field == "weight_kg" and value == 0:
+        return "must be greater than zero"
+    return None
 
 
 class MissingFindings(ValueError):
@@ -67,7 +82,11 @@ class Findings(Model):
 
     def missing(self, age_months: int) -> list[str]:
         """Protocol facts still unknown. Drives the intake agent's next question."""
-        out = [name for name in REQUIRED_FINDINGS if getattr(self, name) is None]
+        out = [
+            name
+            for name in REQUIRED_FINDINGS
+            if (reading := getattr(self, name)) is None or measurement_error(name, reading.value)
+        ]
         if self.chest_indrawing is None:
             out.append("chest_indrawing")
         out += [f"danger_signs.{s.value}" for s in DangerSign if s not in self.danger_signs]
@@ -160,6 +179,9 @@ class GuardrailResult(Model):
 class ClinicalOpinion(Model):
     """MedGemma's advisory opinion. It never changes the class; ``consistent_with_rules`` flags a mismatch."""
 
+    predicted_risk: RiskClass | None = None
+    evidence: list[str] = Field(default_factory=list)
+    review_checks: list[str] = Field(default_factory=list)
     probable_condition: str
     reasoning: str
     precautions: list[str] = Field(default_factory=list)
@@ -169,19 +191,53 @@ class ClinicalOpinion(Model):
 
 
 class Assessment(Model):
+    """The rules class is always saved. The slip text is written by the chat model or the slip has failed:
+    there is no template text. ``slip_status``: ok | failed | not_applicable (child outside the protocol)."""
+
     protocol_condition: str
-    nurse_explanation: str
-    mo_note: str
-    family_hi: list[str]
-    care_hi: list[str]
+    nurse_explanation: str = ""
+    mo_note: str = ""
+    family_hi: list[str] = Field(default_factory=list)
+    care_hi: list[str] = Field(default_factory=list)
+    family_en: list[str] = Field(default_factory=list)
+    care_en: list[str] = Field(default_factory=list)
     escalations: list[EscalationFlag] = Field(default_factory=list)
     model_id: str
     prompt_version: str
     guardrail: GuardrailResult | None = None
-    fallback_used: bool = False  # True when the template text was used instead of the model's
+    fallback_used: bool = False  # legacy records only: template text is never used any more
     latency_ms: int | None = None
     clinical_opinion: ClinicalOpinion | None = None
     writer_model_id: str | None = None  # the model that wrote the slip (``model_id`` is kept for old readers)
+    slip_status: str = "failed"  # absence of a verified status must not authorize legacy text
+    slip_error: str | None = None  # why the slip failed, shown to the nurse with a retry
+    clinical_status: str = "not_connected"  # MedGemma: ok | not_connected | failed
+    clinical_error: str | None = None
+    outputs_error: str | None = None  # family audio / page failure, shown to the nurse
+
+    def has_verified_slip(self) -> bool:
+        if self.slip_status != "ok" or self.fallback_used or not self.writer_model_id:
+            return False
+        if self.guardrail is None:
+            if os.environ.get("AWS_LAMBDA_FUNCTION_NAME"):
+                return False
+        elif self.guardrail.action != "NONE":
+            return False
+        return (
+            4 <= len(self.family_hi) <= 6
+            and 2 <= len(self.care_hi) <= 4
+            and (
+                (not self.family_en and not self.care_en)  # Historical Hindi-only slip.
+                or (len(self.family_en) == len(self.family_hi) and len(self.care_en) == len(self.care_hi))
+            )
+            and all(
+                line.strip()
+                for line in (
+                    self.nurse_explanation, self.mo_note, *self.family_hi, *self.care_hi,
+                    *self.family_en, *self.care_en,
+                )
+            )
+        )
 
 
 class Outputs(Model):
@@ -233,9 +289,34 @@ class Visit(Item):
     assessment: Assessment | None = None
     outputs: Outputs | None = None
     referral: Referral | None = None
+    # A protocol referral without a valid destination must never look sent or enter a board index.
+    referral_routing: Literal["UNRESOLVED"] | None = None
     mo_review: MoReview | None = None
     follow_up: FollowUp | None = None
     version: int = 0  # optimistic locking: bumped on every save
+
+    def for_display(self) -> Visit:
+        """Suppress legacy and rejected slip contents on every API projection, without rewriting history."""
+        a = self.assessment
+        if a is None:
+            return self if self.outputs is None else self.model_copy(update={"outputs": None})
+        if a.has_verified_slip():
+            return self
+        outside = a.slip_status == "not_applicable"
+        safe = a.model_copy(
+            update={
+                "slip_status": "not_applicable" if outside else "failed",
+                "slip_error": None if outside else a.slip_error or "No verified model slip is available.",
+                "nurse_explanation": "",
+                "mo_note": "",
+                "family_hi": [],
+                "care_hi": [],
+                "family_en": [],
+                "care_en": [],
+                "outputs_error": None,
+            }
+        )
+        return self.model_copy(update={"assessment": safe, "outputs": None})
 
     # --- GSI attributes (computed, sparse) ---
 

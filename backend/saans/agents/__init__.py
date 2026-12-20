@@ -42,7 +42,6 @@ class AssessmentResult:
 #
 # def run_assessment(visit: Visit, child: Child, model: ModelClient, *, guardrail=None,
 #                    speech=None) -> AssessmentResult
-#     Raises ValueError if required findings are missing. Falls back to template text if the model
-#     fails or its output breaks a safety check (assessment.fallback_used = True).
+#     Raises ValueError if required findings are missing. A rejected slip is empty and marked failed.
 
 __all__ = ["AssessmentResult", "IntakeResult", "Visit", "Child", "Caregiver"]

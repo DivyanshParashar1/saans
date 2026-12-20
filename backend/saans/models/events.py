@@ -32,6 +32,7 @@ class TurnEvent(_Event):
     text_hi: str
     text_en: str | None = None
     target_fact: str | None = None  # which protocol fact the agent's question asks about
+    readback_suggestion_id: str | None = None  # only server-rendered, single-fact readbacks
     stt_confidence: float | None = None
     audio_key: str | None = None
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import time
 from typing import Any
 
@@ -52,18 +53,27 @@ class SageMakerChatClient:
         region: str = DEFAULT_REGION,
         *,
         client: Any = None,
-        timeout_s: float = 60.0,
-        retries: int = 2,
+        timeout_s: float | None = None,
+        retries: int | None = None,
         sleep=time.sleep,
     ) -> None:
         self.endpoint_name = endpoint_name
         self.model_id = f"sagemaker:{endpoint_name}"
-        self.retries = retries
+        # In Lambda the advisory call shares one HTTP request with the writer,
+        # guardrail and speech. Do not multiply latency with nested SDK retries.
+        hosted = bool(os.environ.get("AWS_LAMBDA_FUNCTION_NAME"))
+        if timeout_s is None:
+            timeout_s = 9.0 if hosted else 60.0
+        self.retries = retries if retries is not None else (0 if hosted else 2)
         self._sleep = sleep
         self._client = client or boto3.client(
             "sagemaker-runtime",
             region_name=region,
-            config=Config(read_timeout=timeout_s, connect_timeout=5, retries={"max_attempts": 1}),
+            config=Config(
+                read_timeout=timeout_s,
+                connect_timeout=1 if hosted else 5,
+                retries={"total_max_attempts": 1} if hosted else {"max_attempts": 1},
+            ),
         )
 
     def generate(

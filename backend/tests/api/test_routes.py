@@ -84,20 +84,15 @@ def test_start_visit_and_read(api):
     assert [x["visitId"] for x in kids] == [vid]
 
 
-def test_intake_flow_and_suggestions(api):
+def test_old_question_bank_intake_routes_are_gone(api):
     vid = api.start_visit()
-    status, out = api.call("POST", f"/visits/{vid}/intake")
-    assert status == 200 and out["questionHi"] and out["targetFact"] == "temp_c" and not out["done"]
-    assert out["visit"]["intake"]["turns"] == 1 and "temp_c" in out["visit"]["intake"]["askedFacts"]
+    for suffix in ("/intake", "/intake/audio"):
+        assert api.call("POST", f"/visits/{vid}{suffix}", {"text": "khansi"})[0] == 404
 
-    status, out = api.call("POST", f"/visits/{vid}/intake", {"text": "teen din se khansi"})
-    assert status == 200 and len(out["suggestions"]) == 2
-    assert out["visit"]["complaint"]["transcript"] == "teen din se khansi"
-    status, out2 = api.call("POST", f"/visits/{vid}/intake", {"text": "jhatke aaye"})
-    assert out2["visit"]["complaint"]["transcript"] == "teen din se khansi\njhatke aaye"
-    assert api.call("POST", f"/visits/{vid}/intake", {"text": ""})[0] == 400
 
-    cough, convulsions = out["suggestions"]
+def test_suggestion_decisions(api):
+    vid = api.start_visit()
+    cough, convulsions = api.add_suggestions(vid)
     status, v = api.call("POST", f"/visits/{vid}/suggestions/{cough['eventId']}", {"decision": "CONFIRMED"})
     assert status == 200
     assert v["findings"]["coughDays"]["value"] == 3
@@ -114,21 +109,13 @@ def test_intake_flow_and_suggestions(api):
         "CONFIRMED"
     }
 
-    dismissed = out2["suggestions"][0]
+    (dismissed, _) = api.add_suggestions(vid, "do din")
     status, v = api.call(
         "POST", f"/visits/{vid}/suggestions/{dismissed['eventId']}", {"decision": "DISMISSED"}
     )
     assert status == 200
     assert api.call("POST", f"/visits/{vid}/suggestions/nope", {"decision": "CONFIRMED"})[0] == 404
     assert api.call("POST", f"/visits/{vid}/suggestions/{cough['eventId']}", {"decision": "MAYBE"})[0] == 400
-
-
-def test_intake_done_moves_to_exam(api):
-    vid = api.start_visit()
-    api.agents["done"] = True
-    status, out = api.call("POST", f"/visits/{vid}/intake", {"text": "khansi"})
-    assert out["done"] is True and out["visit"]["status"] == "EXAM"
-    assert api.call("POST", f"/visits/{vid}/intake")[0] == 400  # intake is over
 
 
 def test_patch_findings(api):
@@ -265,7 +252,7 @@ def test_conflict_is_409(api, monkeypatch):
 
     vid = api.start_visit()
 
-    def boom(self, v):
+    def boom(self, v, **kwargs):
         raise Conflict("changed")
 
     monkeypatch.setattr(Store, "save_visit", boom)
@@ -286,3 +273,15 @@ def test_bad_json_body(api):
         }
     )
     assert out["statusCode"] == 400
+
+
+def test_worker_cannot_confirm_a_suggestion_without_matching_evidence(api):
+    vid = api.start_visit()
+    cough, _ = api.add_suggestions(vid, "no cough")
+    path = f"/visits/{vid}/suggestions/{cough['eventId']}"
+    version = api.store.get_visit(vid).version
+    status, _ = api.call("POST", path, {"decision": "CONFIRMED"})
+    assert status == 400
+    saved = api.store.get_visit(vid)
+    assert saved.version == version and saved.findings.cough_days is None
+    assert api.call("POST", path, {"decision": "DISMISSED"})[0] == 200

@@ -1,4 +1,4 @@
-"""Lambda: DynamoDB Streams (``visits`` and ``visit_events``) -> de-identified training copy in S3.
+"""Lambda: DynamoDB Streams (``visits``, ``visit_events``, ``consents``) -> de-identified training copy in S3.
 
 Env: ``DATA_BUCKET``, ``HMAC_SECRET_ARN``, ``SAANS_STAGE`` (default ``dev``).
 IAM: dynamodb GetItem/Query on the visits, visit_events, children, caregivers, consents tables and
@@ -21,6 +21,8 @@ from boto3.dynamodb.types import TypeDeserializer
 from saans.db.codec import plain
 from saans.db.repo import NotFound, Store
 from saans.models.enums import VisitStatus
+from saans.models.people import Consent
+from saans.models.visit import Visit
 from saans.pipeline.record import build_record, record_key, s3_key
 
 log = logging.getLogger(__name__)
@@ -61,6 +63,8 @@ def _source_table(record: dict) -> str:
     name = m.group(1)
     if name.endswith("-visit_events"):
         return "visit_events"
+    if name.endswith("-consents"):
+        return "consents"
     if name.endswith("-visits"):
         return "visits"
     raise ValueError(f"unexpected table {name}")
@@ -79,6 +83,19 @@ def _delete(bucket: str, key: str) -> None:
     _client("s3").delete_object(Bucket=bucket, Key=key)  # idempotent: no error if absent
 
 
+def _covered(visit: Visit, consent: Consent | None) -> bool:
+    """Require both permission at the visit and the same, still valid decision today."""
+    return bool(
+        visit.training_use
+        and consent
+        and visit.consent_id == consent.consent_id
+        and visit.caregiver_id == consent.caregiver_id
+        and visit.child_id in consent.child_ids
+        and consent.scopes.care_record
+        and consent.allows_training()
+    )
+
+
 def _rebuild(store: Store, visit_id: str, bucket: str) -> str:
     """Write or remove the training copy of one visit from its current state. Returns what was done."""
     secret = _secret()
@@ -87,31 +104,82 @@ def _rebuild(store: Store, visit_id: str, bucket: str) -> str:
     except NotFound:
         return "missing"  # the visit's REMOVE record handles deletion
     key = s3_key(visit.visit_date, record_key(secret, visit.visit_id))
-    consented = False
+    consent = None
     if visit.training_use and visit.consent_id:
-        try:
-            consented = store.get_consent(visit.caregiver_id, visit.consent_id).allows_training()
-        except NotFound:
-            consented = False
-    if not consented:
+        consent = store.latest_child_consent(visit.caregiver_id, visit.child_id)
+    if not _covered(visit, consent):
         _delete(bucket, key)
         return "deleted"
     if visit.status not in ELIGIBLE:
         return "skipped"
     child = store.get_child(visit.child_id)
     caregiver = store.get_caregiver(visit.caregiver_id)
-    record = build_record(
-        visit, child, caregiver, store.events(visit.visit_id), store.child_visits(visit.child_id), secret
-    )
+    # Prior visits are part of the exported record too. A newer permission
+    # cannot retroactively authorize an old visit or a visit that opted out.
+    history = [
+        prior
+        for prior in store.child_visits(visit.child_id)
+        if prior.status in ELIGIBLE and _covered(prior, consent)
+    ]
+    record = build_record(visit, child, caregiver, store.events(visit.visit_id), history, secret)
     _put(bucket, key, record)
+    # Another stream shard can process a withdrawal while this upload is in
+    # flight. A consistent read after PUT closes the delete-before-PUT race.
+    try:
+        latest = store.latest_child_consent(visit.caregiver_id, visit.child_id)
+    except Exception:
+        _delete(bucket, key)
+        raise
+    if not _covered(visit, latest):
+        _delete(bucket, key)
+        return "deleted"
     return "written"
+
+
+def _reconcile_consent(store: Store, record: dict, bucket: str) -> str:
+    """Invalidate training copies even if no further visit event arrives.
+
+    Consent changes never create exports. A REMOVE or a child removed from
+    childIds must not make an older grant eligible on this stream event.
+    Use a soft withdrawal in the app: only a retained withdrawal keeps that
+    decision visible to future independent visit and event rebuilds.
+    """
+    ddb = record["dynamodb"]
+    event = record["eventName"]
+    old = Consent.model_validate(_image(ddb["OldImage"])) if event in ("MODIFY", "REMOVE") else None
+    new = Consent.model_validate(_image(ddb["NewImage"])) if event in ("INSERT", "MODIFY") else None
+    previous = set(old.child_ids) if old else set()
+    current = set(new.child_ids) if new else set()
+    if not previous and not current:
+        return "skipped"
+
+    secret = _secret()
+    for child_id in previous | current:
+        caregiver_id = new.caregiver_id if child_id in current else old.caregiver_id
+        latest = store.latest_child_consent(caregiver_id, child_id)
+        if (
+            old
+            and child_id not in current
+            and latest
+            and (latest.given_at, latest.consent_id) <= (old.given_at, old.consent_id)
+        ):
+            latest = None
+        for visit in store.child_visits(child_id):
+            if visit.caregiver_id == caregiver_id and not _covered(visit, latest):
+                _delete(bucket, s3_key(visit.visit_date, record_key(secret, visit.visit_id)))
+    return "reconciled"
 
 
 def _process(store: Store, record: dict, bucket: str) -> str:
     ddb = record["dynamodb"]
     table = _source_table(record)
+    if table == "consents":
+        return _reconcile_consent(store, record, bucket)
     if table == "visit_events":
-        return _rebuild(store, (ddb.get("Keys") or {}).get("visitId", {}).get("S", ""), bucket)
+        visit_id = (ddb.get("Keys") or {}).get("visitId", {}).get("S", "")
+        if visit_id.startswith("START#"):  # Idempotency marker, never a clinical event.
+            return "skipped"
+        return _rebuild(store, visit_id, bucket)
     if record.get("eventName") == "REMOVE":
         old = _image(ddb.get("OldImage"))
         if not old.get("visitId") or not old.get("visitDate"):

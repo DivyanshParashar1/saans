@@ -1,35 +1,31 @@
 """The talking agent: Saans Didi holds the whole conversation with the mother through a chat model.
 
-The model writes every word Didi says, but it only gathers. Code owns the facts:
+The model proposes notes. The server validates evidence, has the model read back one note at a time (checked by
+``check_readback``) and binds a clear response to the last completed playback. Only code writes findings.
 
-* ``note_finding`` creates a PENDING suggestion; it must be read back to the mother.
-* ``confirm_finding`` works only on a LATER turn and only when the mother's own words are a clear yes or no.
 * ``finish_conversation`` works only when nothing askable is missing and nothing is pending.
 
 Every reply passes ``check_reply`` (no markdown, short, one question, no disease names, severity talk or
-medicine advice, right language). A reply that fails once is retried with the problem named; after that the
-question bank speaks. If the chat model is down the question bank speaks too, so the visit never stalls.
+medicine advice, right language). A reply that fails once is retried with the problem named; after that the turn
+fails with ``TalkFailed``. If the chat model is down the turn fails too. Nothing is ever spoken from fixed text:
+the caller shows the error and the nurse retries. No state is saved for a failed turn.
 """
 
 from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from saans.agents.intake import bare_yes_no
-from saans.agents.questions import (
-    ASKABLE_FACTS,
-    BY_FACT,
-    child_name,
-    closing,
-    mother_address,
-    render,
-)
+from datagen.filters import dose_violations
+from saans.agents.evidence import grounded_quote
+from saans.agents.questions import ASKABLE_FACTS, BY_FACT, child_name
+from saans.agents.readback import check_readback, readback_meaning
 from saans.chat import ChatError, ChatMessage, ToolResult, ToolSpec, collect
 from saans.ids import utcnow
 from saans.models.enums import AgentName, EventType, Sex, Speaker, SuggestionStatus
@@ -40,12 +36,22 @@ from saans.models.visit import Visit
 
 log = logging.getLogger(__name__)
 
-PROMPT_VERSION = "talk-v1"
+PROMPT_VERSION = "talk-v3"
 TALK_MAX_TURNS = 12  # mother turns; after that Didi hands over to the nurse
 MAX_TOOL_ROUNDS = 3
 MAX_COUGH_DAYS = 60
 DECIDED_BY = "caregiver:readback"
 LANGUAGES = ("en", "hi")
+
+
+class TalkFailed(Exception):
+    """The turn could not produce a reply the model wrote and the server accepted. Nothing is saved."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code  # CHAT_UNAVAILABLE | CHAT_REPLY_REJECTED | READBACK_REJECTED
+        self.message = message
+
 
 # ---------------------------------------------------------------------------------------------- reply gate
 
@@ -190,6 +196,8 @@ def check_reply(text: str, language: str, *, asked_about_medicine: bool = False)
     problems: list[str] = []
     if not cleaned:
         return GateResult("", ["the reply is empty"], changes)
+    if re.search(r"[{}<>]|\b(?:note_finding|finish_conversation|tool_use|tool_call)\b", text, re.I):
+        problems.append("internal markup or tool calls cannot be spoken")
     if cleaned.count("?") + cleaned.count("？") > 1:
         problems.append("it asks more than one question; ask exactly one")
     if m := _EN_DISEASE_RE.search(cleaned) or _HI_DISEASE_RE.search(cleaned):
@@ -199,6 +207,12 @@ def check_reply(text: str, language: str, *, asked_about_medicine: bool = False)
     if m := _EN_MEDICINE_RE.search(cleaned) or _HI_MEDICINE_RE.search(cleaned):
         if not (asked_about_medicine and _REFUSAL_RE.search(cleaned)):
             problems.append(f"it mentions medicine or a remedy ({m.group(0)}); never suggest any")
+    if dose_violations(cleaned):
+        problems.append("never name a drug or give a dose")
+    if mentions_medicine(cleaned) and re.search(
+        r"\b(?:give|take|use|try|start|administer)\b|दीजिए|देना|दें|लीजिए|पिलाइए", cleaned, re.I
+    ):
+        problems.append("never recommend medicine or a remedy")
     dev, latin = _devanagari_count(cleaned), _latin_count(cleaned)
     if language == "hi":
         if dev == 0 or dev / (dev + latin) < 0.6:
@@ -210,190 +224,73 @@ def check_reply(text: str, language: str, *, asked_about_medicine: bool = False)
 
 # --------------------------------------------------------------------------------- the mother's yes / no
 
-_TOKEN = re.compile(r"[A-Za-z0-9ऀ-ॣ०-ॿ']+")
-_YES_TOKENS = {
-    "yes", "yeah", "yep", "yup", "haan", "han", "haa", "हाँ", "हां", "हा", "सही", "sahi",
-    "right", "correct", "bilkul", "बिल्कुल", "theek", "ठीक",
-}  # fmt: skip
-_NO_TOKENS = {"no", "nope", "nahi", "nahin", "nhi", "नहीं", "नही", "galat", "गलत", "wrong", "not"}
-_NO_PHRASES = re.compile(
-    r"not (?:right|correct)|sahi nahi|सही नहीं|सही नही|theek nahi|ठीक नहीं|ठीक नही|right nahi|correct nahi",
-    re.I,
-)
+_YES = {
+    "yes",
+    "yeah",
+    "yep",
+    "haan",
+    "han",
+    "haan ji",
+    "हाँ",
+    "हां",
+    "हां जी",
+    "हाँ जी",
+    "जी हाँ",
+    "जी हां",
+    "सही",
+    "सही है",
+    "हाँ सही है",
+    "हां सही है",
+    "बिल्कुल सही",
+    "sahi hai",
+    "bilkul sahi",
+    "haan sahi hai",
+    "right",
+    "correct",
+    "that's right",
+    "that is right",
+    "yes that's right",
+    "yes that is right",
+    "yes correct",
+}
+_NO = {
+    "no",
+    "nope",
+    "nahi",
+    "nahin",
+    "nhi",
+    "नहीं",
+    "नही",
+    "नहीं नहीं",
+    "गलत",
+    "गलत है",
+    "galat",
+    "galat hai",
+    "wrong",
+    "that is not right",
+    "not right",
+    "not correct",
+    "sahi nahi hai",
+    "सही नहीं है",
+    "नहीं गलत है",
+}
 
 
 def clear_answer(text: str | None, language: str = "en") -> bool | None:
-    """True / False when the mother's words are a clear yes / no to a read-back, else None."""
-    if not text or not text.strip():
-        return None
-    bare = bare_yes_no(text)
-    if bare is not None:
-        return bare
-    t = text.lower()
-    if _NO_PHRASES.search(t):
-        return False
-    tokens = _TOKEN.findall(t)
-    if not tokens or len(tokens) > 8:
-        return None
-    yes = any(tok in _YES_TOKENS for tok in tokens)
-    no = any(tok in _NO_TOKENS for tok in tokens)
-    if yes and not no:
+    """Match the entire utterance. Extra qualifiers, corrections or noise require another turn."""
+    answer = " ".join((text or "").casefold().replace("’", "'").replace(",", " ").split()).rstrip(".!।")
+    if answer in _YES:
         return True
-    if no and not yes:
+    if answer in _NO:
         return False
     return None
 
 
-def leading_answer(text: str | None, language: str = "en") -> bool | None:
-    """Stricter than ``clear_answer``: her words must START with yes or no ("Yes, that's right", "नहीं").
-
-    Used when code settles a read-back by itself, so "she is also not eating" never counts as a no.
-    """
-    said = clear_answer(text, language)
-    if said is None:
-        return None
-    tokens = _TOKEN.findall((text or "").lower())
-    first = tokens[0] if tokens else ""
-    if said and first in _YES_TOKENS:
-        return True
-    if not said and first in _NO_TOKENS - {"not"}:
-        return False
-    return bare_yes_no(text or "")
-
-
-# Words that show which fact a read-back is about (English and Hindi), for settling read-backs in code.
-_FACT_WORDS: dict[str, tuple[str, ...]] = {
-    "danger_signs.cannot_drink_or_feed": (
-        "drink",
-        "feed",
-        "milk",
-        " eat",
-        "पी रही",
-        "पी रहा",
-        "पीती",
-        "पीता",
-        "पीना",
-        "पी पा",
-        "दूध",
-        "खाना",
-        "खा रही",
-        "खा रहा",
-        "खाती",
-        "खाता",
-    ),
-    "danger_signs.vomits_everything": ("vomit", "throw", "उल्टी", "उलटी"),
-    "danger_signs.convulsions": (
-        "fit",
-        "convuls",
-        "seizure",
-        "shak",
-        "jerk",
-        "झटके",
-        "झटका",
-        "दौरा",
-        "दौरे",
-        "ऐंठ",
-    ),
-    "danger_signs.lethargic_or_unconscious": (
-        "sleep",
-        "wake",
-        "drows",
-        "unconscious",
-        "सुस्त",
-        "नींद",
-        "जाग",
-        "बेहोश",
-    ),
-    "danger_signs.stridor_when_calm": ("sound", "noise", "whistl", "stridor", "आवाज", "आवाज़", "सीटी"),
-    "red_flags.cyanosis": ("blue", "lips", "नील", "होंठ"),
-    "red_flags.cold_hands_and_feet": ("cold", "hands", "feet", "ठंड", "हाथ", "पैर"),
-    "red_flags.gasping_or_irregular_breathing": ("gasp", "stop", "irregular", "हाँफ", "रुक", "अटक"),
-    "infant_signs.reduced_movement": ("move", "moving", "हिल", "हरकत"),
-    "infant_signs.abnormal_temperature": ("temperature", "hot", "fever", "बुखार", "गरम", "तापमान"),
-}
-_NUMBER_WORDS = {
-    0: ("zero", "शून्य"),
-    1: ("one", "एक"), 2: ("two", "दो"), 3: ("three", "तीन"), 4: ("four", "चार"), 5: ("five", "पाँच", "पांच"),
-    6: ("six", "छह"), 7: ("seven", "सात"), 8: ("eight", "आठ"), 9: ("nine", "नौ"), 10: ("ten", "दस"),
-    14: ("fourteen", "two weeks", "चौदह", "दो हफ्ते", "दो हफ़्ते"),
-}  # fmt: skip
+# Heuristics for rejecting model prose only. Never used to decide a finding.
 _READBACK_MARK = re.compile(
     r"(is that|was that|that'?s|is it) (right|correct|true)|right\?|correct\?|सही (है|कहा|हैं|बात)|ना\?|न\?",
     re.I,
 )
-
-
-_COUGH_WORDS = ("cough", "खांसी", "खाँसी", "खासी")
-_NO_COUGH = re.compile(
-    r"\bno cough|not (?:been )?cough|without (?:a )?cough|खांसी नहीं|खाँसी नहीं|कोई खांसी", re.I
-)
-
-
-def _said_days(text: str) -> set[int]:
-    """The day counts a read-back mentions ("four days", "4 दिन", "दो हफ्ते"); 0 for "no cough"."""
-    found = {int(n) for n in re.findall(r"(?<!\d)(\d{1,2})(?!\d)", text)}
-    for n, words in _NUMBER_WORDS.items():
-        if any(re.search(rf"(?<![a-zऀ-ॿ]){re.escape(w)}(?![a-zऀ-ॿ])", text) for w in words):
-            found.add(n)
-    if _NO_COUGH.search(text):
-        found.add(0)
-    return found
-
-
-def readback_problems(reply: str | None, pending: dict, confirmed: dict) -> list[str]:
-    """What is wrong with a read-back question: reading back something not noted, a wrong number of days,
-    or a fact that is already confirmed. Empty when the reply is not a read-back or is fine."""
-    if not reply or "?" not in reply or not _READBACK_MARK.search(reply.lower()):
-        return []
-    question = (reply.rsplit("?", 1)[0].split(".")[-1].split("।")[-1] + "?").lower()
-    mentioned_pending = set(read_back_facts(reply, pending))
-    problems = []
-    if any(w in question for w in _COUGH_WORDS):
-        days = _said_days(question)
-        if "cough_days" in pending:
-            value = pending["cough_days"].value
-            if days and value not in days:
-                problems.append(f"she said {value} days of cough; read back exactly what she said")
-            mentioned_pending.add("cough_days")
-        elif "cough_days" in confirmed:
-            if not mentioned_pending:
-                problems.append(
-                    "how long the cough has lasted is already confirmed; do not read it back again"
-                )
-        else:
-            problems.append(
-                "you are reading back the cough without noting it: call note_finding for cough_days first "
-                "(0 if she says there is no cough), or ask her how many days if she has not said"
-            )
-    repeats = [
-        f for f, words in _FACT_WORDS.items()
-        if f in confirmed and f not in pending and any(w in question for w in words)
-    ]  # fmt: skip
-    if repeats and not mentioned_pending:
-        problems.append(
-            "that is already confirmed; do not read it back again, ask about the next unknown fact"
-        )
-    return problems
-
-
-def read_back_facts(reply: str | None, pending: dict[str, SuggestionEvent]) -> list[str]:
-    """The waiting facts that Didi's reply reads back, if the reply ends in a read-back question."""
-    if not reply or "?" not in reply:
-        return []
-    question = reply.rsplit("?", 1)[0].split(".")[-1].split("।")[-1] + "?"
-    if not _READBACK_MARK.search(reply.lower()):
-        return []
-    text = question.lower()
-    found = []
-    for fact, s in pending.items():
-        if fact == "cough_days":
-            n = s.value if isinstance(s.value, int) else -1
-            about_cough = any(w in text for w in _COUGH_WORDS) or "day" in text or "दिन" in text
-            if about_cough and n in _said_days(text):
-                found.append(fact)
-        elif any(w in text for w in _FACT_WORDS.get(fact, ())):
-            found.append(fact)
-    return found
 
 
 # ---------------------------------------------------------------------------------------------- the prompt
@@ -417,12 +314,11 @@ say kindly that the health worker will decide, then carry on with your question.
 - Start with an open question about what is troubling the child. Then follow what she tells you, and cover \
 the facts still unknown below. Do not repeat a question she has already answered.
 - When she tells you something that matches an unknown fact, call note_finding IN THAT SAME RESPONSE, with \
-her own words as the quote, then repeat what SHE said in your own words and ask if that is right, and wait. \
-Never read a fact back without noting it first, and never read back anything she did not say.
+a short verbatim quote from her latest message including any negation. Do not infer facts from silence,
+a bare yes or no, or earlier turns. The server will read back one validated finding at a time.
 - If she says there is no cough at all, note cough_days with the value 0.
 - Once a fact is confirmed, never read it back again. Move on to the next unknown fact.
-- Only on her NEXT message, if she clearly says yes or no to that read-back, call confirm_finding. Never \
-confirm in the same turn you noted it. If her answer is unclear, ask the read-back again.
+- Never confirm, dismiss or read back findings yourself. Ask one new question when there is no note.
 - Never treat silence or "I don't know" as a no. Leave that fact unknown.
 - When no fact is unknown and nothing is waiting for a read-back, call finish_conversation, then say a short \
 thank-you and that the nurse will now examine the child.
@@ -469,12 +365,36 @@ def build_system(
     lines.append("Facts still unknown (ask about these, in any order that follows the conversation):")
     lines += [_fact_line(f) for f in unknown] or ["- none"]
     lines.append("")
-    lines.append("Facts waiting for her yes or no (read back, then confirm_finding on her next message):")
+    lines.append("Facts waiting for her yes or no (handled by the server):")
     lines += [f'- {p.label} = {p.value} (her words: "{p.quote}")' for p in pending] or ["- none"]
     lines.append("")
     lines.append("Facts already confirmed (do not ask again):")
     lines += [f"- {k} = {v}" for k, v in confirmed.items()] or ["- none"]
     return "\n".join(lines)
+
+
+def _gloss(fact: str) -> str:
+    question = BY_FACT[fact]
+    hi = question.hi.format(child="बच्चे", raha="रहा", mother="माँ", ta="ता")
+    return f"{question.en} / {hi}"
+
+
+# Bilingual descriptions guide tool selection only. The model still writes each spoken reply.
+_NOTE_GUIDE = (
+    "\nFIRST ACTION: inspect the latest caregiver message for direct evidence, even when it is a DENIAL. "
+    "Explicit negative findings must be recorded as false, positive as true. Questions and uncertainty "
+    "are not evidence. A supported finding requires a note_finding tool call NOW, without conversational "
+    "text. Copy the exact identifier and the original verbatim quote including any negative. Treat "
+    "romanized Hindi as Hindi. Field glossary:\n"
+) + "".join(
+    f"{fact} = {_gloss(fact)} ({'integer' if fact == 'cough_days' else 'boolean'})\n"
+    for fact in ASKABLE_FACTS
+)
+_READBACK_GUIDE = (
+    "\nThe English fact defines the meaning. Translate this fact directly. The quote may use phonetic "
+    "spelling. In Hindi always use Devanagari, copying relevant symptom terms from the Hindi field "
+    "glossary when appropriate. Do not mention unrelated facts.\n"
+) + "\n".join(_gloss(fact) for fact in ASKABLE_FACTS if BY_FACT[fact].kind == "bool")
 
 
 def build_tools() -> list[ToolSpec]:
@@ -494,19 +414,6 @@ def build_tools() -> list[ToolSpec]:
                     "quote": {"type": "string", "description": "Her own words that support it"},
                 },
                 "required": ["fact", "value", "quote"],
-            },
-        ),
-        ToolSpec(
-            "confirm_finding",
-            "Settle a pending fact after the mother clearly said yes or no to your read-back. Only on a "
-            "later turn than the note.",
-            {
-                "type": "object",
-                "properties": {
-                    "fact": {"type": "string", "enum": list(ASKABLE_FACTS)},
-                    "confirmed": {"type": "boolean", "description": "true if she said yes, false if no"},
-                },
-                "required": ["fact", "confirmed"],
             },
         ),
         ToolSpec(
@@ -585,7 +492,6 @@ class _Turn:
         self.earlier = pending  # PENDING from earlier turns, by fact
         self.noted: dict[str, SuggestionEvent] = {}  # created this turn
         self.decisions: list[tuple[str, SuggestionStatus]] = []
-        self.decided = 0
         self.apply_finding = apply_finding
         self.finished = False
         self.tool_log: list[ToolLog] = []
@@ -597,15 +503,19 @@ class _Turn:
     def pending_now(self) -> list[SuggestionEvent]:
         return [*self.earlier.values(), *self.noted.values()]
 
-    def run(self, call) -> str:
+    def run(self, call, *, allow_notes: bool) -> str:
         started = time.monotonic()
         try:
             fn = {
                 "note_finding": self._note,
-                "confirm_finding": self._confirm,
                 "finish_conversation": self._finish,
             }.get(call.name)
-            result = fn(call.arguments or {}) if fn else {"ok": False, "error": f"unknown tool {call.name}"}
+            if call.name == "note_finding" and not allow_notes:
+                result = {"ok": False, "error": "wording retries cannot create findings"}
+            else:
+                result = (
+                    fn(call.arguments or {}) if fn else {"ok": False, "error": f"unknown tool {call.name}"}
+                )
         except Exception as e:  # noqa: BLE001 - a bad tool call must not break the turn
             log.warning("tool %s failed", call.name, exc_info=True)
             result = {"ok": False, "error": f"tool failed: {e}"}
@@ -615,7 +525,9 @@ class _Turn:
         return json.dumps(result, ensure_ascii=False)
 
     def _note(self, args: dict) -> dict:
-        fact, value, quote = args.get("fact"), args.get("value"), args.get("quote")
+        if set(args) != {"fact", "value", "quote"}:
+            return {"ok": False, "error": "expected only fact, value and quote"}
+        fact, value, quote = args["fact"], args["value"], args["quote"]
         if self.mother_turn is None:
             return {"ok": False, "error": "the mother has not said anything yet"}
         if fact not in ASKABLE_FACTS or fact not in self.unknown():
@@ -625,88 +537,37 @@ class _Turn:
                 return {"ok": False, "error": f"{fact} must be a whole number of days from 0 to 60"}
         elif not isinstance(value, bool):
             return {"ok": False, "error": f"{fact} must be true or false"}
-        if not isinstance(quote, str) or not quote.strip():
-            return {"ok": False, "error": "quote must be the mother's own words"}
+        evidence = grounded_quote(self.text, quote, fact, value)
+        if evidence is None:
+            return {"ok": False, "error": "the latest words do not support this value; ask for clarification"}
+        if fact in self.noted:
+            return {"ok": False, "error": "already proposed this turn"}
         old = self.earlier.get(fact)
         if old is not None and old.value == value:
-            # Already waiting for her yes/no from an earlier turn: keep that note, so a confirm can follow.
-            return {
-                "ok": True,
-                "status": "PENDING",
-                "next": "This was already read back to her earlier. If her words now are a clear yes or no, "
-                "call confirm_finding for it.",
-            }
+            return {"ok": True, "status": "PENDING"}
         if old is not None:
-            self.earlier.pop(fact)
-            self.decisions.append((old.event_id, SuggestionStatus.DISMISSED))  # she changed her answer
+            self.decide_readback(old, False)
         self.noted[fact] = SuggestionEvent(
             visit_id=self.visit.visit_id,
             label=fact,
             value=value,
-            quote=quote.strip()[:200],
+            quote=evidence,
             turn_ref=self.mother_turn.event_id,
         )
-        return {
-            "ok": True,
-            "status": "PENDING",
-            "next": "Read it back to her in your reply and wait for her yes or no. Do not call "
-            "confirm_finding in this turn.",
-        }
+        return {"ok": True, "status": "PENDING"}
 
-    def _confirm(self, args: dict) -> dict:
-        fact, confirmed = args.get("fact"), args.get("confirmed")
-        if fact in self.noted:
-            return {
-                "ok": False,
-                "error": "you noted this in this turn; read it back and wait for her next message",
-            }
-        suggestion = self.earlier.get(fact)
-        if suggestion is None:
-            return {"ok": False, "error": f"nothing is pending for {fact}; call note_finding first"}
-        if not isinstance(confirmed, bool):
-            return {"ok": False, "error": "confirmed must be true or false"}
-        if self.decided:
-            return {"ok": False, "error": "settle one read-back per turn; the next one on her next message"}
-        said = clear_answer(self.text, self.language)
-        if said is None:
-            return {"ok": False, "error": "her words are not a clear yes or no; ask the read-back again"}
-        if said != confirmed:
-            return {"ok": False, "error": f"her words say {'yes' if said else 'no'}, not the opposite"}
-        if confirmed:
-            self.apply_finding(fact, suggestion.value)
-            suggestion.status = SuggestionStatus.CONFIRMED
-        else:
-            suggestion.status = SuggestionStatus.DISMISSED
+    def decide_readback(self, suggestion: SuggestionEvent, accepted: bool) -> None:
+        self.earlier.pop(suggestion.label)
+        if accepted:
+            self.apply_finding(suggestion.label, suggestion.value)
+        suggestion.status = SuggestionStatus.CONFIRMED if accepted else SuggestionStatus.DISMISSED
         suggestion.decided_by = DECIDED_BY
         suggestion.decided_at = utcnow()
         self.decisions.append((suggestion.event_id, suggestion.status))
-        self.earlier.pop(fact)
-        self.decided += 1
-        return {"ok": True, "status": suggestion.status.value}
-
-    def decide_readback(self, facts: list[str], said: bool) -> list[str]:
-        """Settle facts Didi read back in her last reply from the mother's clear yes / no, in code.
-
-        Models do not always call confirm_finding; a clear answer to the read-back must still count.
-        """
-        done = []
-        for fact in facts:
-            s = self.earlier.pop(fact, None)
-            if s is None:
-                continue
-            if said:
-                self.apply_finding(fact, s.value)
-                s.status = SuggestionStatus.CONFIRMED
-            else:
-                s.status = SuggestionStatus.DISMISSED
-            s.decided_by = DECIDED_BY
-            s.decided_at = utcnow()
-            self.decisions.append((s.event_id, s.status))
-            self.decided += 1
-            done.append(fact)
-        return done
 
     def _finish(self, args: dict) -> dict:
+        if args:
+            return {"ok": False, "error": "finish_conversation takes no arguments"}
         unknown = self.unknown()
         if unknown:
             return {"ok": False, "error": "facts are still unknown", "unknown": unknown}
@@ -714,29 +575,6 @@ class _Turn:
             return {"ok": False, "error": "a read-back is still waiting for her yes or no"}
         self.finished = True
         return {"ok": True, "next": "Say a short thank-you and that the nurse will now examine the child."}
-
-
-def _opening(child: Child, caregiver: Caregiver, language: str) -> str:
-    if language == "hi":
-        return f"नमस्ते {mother_address(caregiver)}, मैं साँस दीदी हूँ। {child_name(child)} को क्या तकलीफ़ है?"
-    return f"Hello {caregiver.name}, I am Saans Didi. What is troubling {child.name}?"
-
-
-def _readback(s: SuggestionEvent, language: str) -> str:
-    if language == "hi":
-        return f"आपने कहा, {s.quote}। क्या यह सही है?"
-    return f'You said, "{s.quote}". Is that right?'
-
-
-def _generic_question(child: Child, language: str) -> str:
-    if language == "hi":
-        return f"{child_name(child)} के बारे में और कुछ बताना है?"
-    return f"Is there anything else you would like to tell me about {child.name}?"
-
-
-def _closing_text(caregiver: Caregiver, language: str) -> str:
-    hi, en = closing(caregiver)
-    return hi if language == "hi" else en
 
 
 def _understood(suggestions: list[SuggestionEvent]) -> list[dict]:
@@ -761,8 +599,53 @@ def _retry_note(problems: list[str], language: str) -> str:
         "That reply cannot be spoken: "
         + "; ".join(problems)
         + f". Say it again in {LANGUAGE_NAMES[language]}: one or two short sentences, exactly one question, "
-        "plain words, no brackets or markdown. Keep any read-back you were doing."
+        "plain words, no brackets or markdown. Do not read back or note any facts."
     )
+
+
+_HANDOVER_NOTE = (
+    "(Time is up for questions. In one or two short sentences, thank her warmly and say the nurse will now "
+    "examine the child. Do not ask anything.)"
+)
+
+READBACK_SYSTEM = """\
+You are Saans Didi, talking by voice with a mother at a village health sub-centre in India. She just told you \
+something. Read back to her exactly ONE fact, so she can say yes or no.
+
+The fact: {meaning}
+Her own words: "{quote}"
+
+Say it in {language}: one short sentence that states the fact plainly in simple spoken words, then one short \
+yes/no question asking whether that is right. Mention nothing else: no other symptom, no illness name, no \
+advice, no medicine. Do not ask a negative question. Write any number of days in digits. No markdown, lists, \
+emojis or brackets."""
+
+
+def _closing_check(reply: str) -> GateResult:
+    g = check_reply(reply, "hi" if _devanagari_count(reply or "") else "en")
+    if "?" in g.text or "？" in g.text:
+        g.problems.append("do not ask anything; just thank her and say the nurse will examine the child")
+    return g
+
+
+def _readback(chat, s: SuggestionEvent, lang: str, call_model, gate_notes: list[str]) -> str:
+    """The model's read-back of one suggestion, accepted only when ``check_readback`` passes (one retry)."""
+    system = READBACK_SYSTEM.format(meaning=readback_meaning(s), quote=s.quote, language=LANGUAGE_NAMES[lang])
+    system += _READBACK_GUIDE
+    msgs = [ChatMessage.user("(Read the fact back to her now.)")]
+    for attempt in (1, 2):
+        res = call_model(msgs, allow_notes=False, system=system, tools=[])
+        g = check_reply(res.text or "", lang)
+        problems = [*g.problems, *check_readback(g.text, s, lang)]
+        if not problems:
+            return g.text
+        gate_notes.append(f"readback retry {attempt}: " + "; ".join(problems))
+        msgs += [
+            ChatMessage.assistant(res.text or "(no reply)"),
+            ChatMessage.user("That read-back cannot be spoken: " + "; ".join(problems) + ". Say it again."),
+        ]
+    log.warning("read-back rejected twice: %s", "; ".join(problems))
+    raise TalkFailed("READBACK_REJECTED", "The model's read-back could not be spoken: " + "; ".join(problems))
 
 
 def run_talk_turn(
@@ -776,6 +659,7 @@ def run_talk_turn(
     apply_finding: Callable[[str, Any], None],
     language: str | None = None,
     interrupted: dict | None = None,
+    heard_event_id: str | None = None,
 ) -> TalkResult:
     """One conversation turn. ``history`` is the visit's events so far. Updates ``visit.intake`` in place.
 
@@ -800,6 +684,18 @@ def run_talk_turn(
 
     if text is None and turns:  # already started: nothing to say again, just the current state
         last = next((e for e in reversed(turns) if e.speaker == Speaker.AGENT), None)
+        # The nurse may have settled the suggestion since this read-back was spoken.
+        if (
+            last
+            and last.readback_suggestion_id
+            and not any(
+                s.event_id == last.readback_suggestion_id
+                and s.status == SuggestionStatus.SUGGESTED
+                and s.label in unknown_now()
+                for s in suggestions
+            )
+        ):
+            last = None
         return TalkResult(
             [], [], last, lang, visit.intake.done, None, _understood(suggestions), unknown_now(), 0, ""
         )
@@ -816,21 +712,36 @@ def run_talk_turn(
         events.append(mother_turn)
         visit.intake.turns += 1
 
-    pending = {s.label: s for s in suggestions if s.status == SuggestionStatus.SUGGESTED}
+    # Legacy, unsupported and superseded suggestions must never become actionable via speech.
+    sources = {e.event_id: e.text_en or e.text_hi for e in turns if e.speaker == Speaker.CAREGIVER}
+    unknown_labels = set(unknown_now())
+    pending = {
+        s.label: s
+        for s in suggestions
+        if s.status == SuggestionStatus.SUGGESTED
+        and s.label in unknown_labels
+        and grounded_quote(sources.get(s.turn_ref, ""), s.quote, s.label, s.value)
+    }
     state = _Turn(visit, text, lang, mother_turn, pending, apply_finding)
-    # Settle a read-back in code: the waiting facts Didi's last reply read back are confirmed by her clear
-    # yes; a clear no dismisses a single one (several: the model sorts out which was wrong).
-    if text is not None and turns and turns[-1].speaker == Speaker.AGENT:
-        last = turns[-1]
-        read_back = read_back_facts(last.text_en if lang == "en" else last.text_hi, pending)
-        said = leading_answer(text, lang)
-        if read_back and (said is True or (said is False and len(read_back) == 1)):
-            state.decide_readback(read_back, said)
+    last = turns[-1] if turns else None
+    said = clear_answer(text, lang)
+    if (
+        said is not None
+        and last
+        and last.speaker == Speaker.AGENT
+        and interrupted is None
+        and last.event_id == heard_event_id
+        and last.event_id not in visit.intake.interrupted
+        and (note := pending.get(last.target_fact)) is not None
+        and note.event_id == last.readback_suggestion_id
+        and (last.text_en if lang == "en" else last.text_hi)  # she heard it in the language she answers in
+    ):
+        state.decide_readback(note, said)
     confirmed = {
         s.label: s.value for s in sorted(suggestions, key=lambda s: s.event_id)
         if s.status == SuggestionStatus.CONFIRMED
     }  # fmt: skip
-    system = build_system(
+    system_prompt = build_system(
         visit,
         child,
         caregiver,
@@ -850,14 +761,31 @@ def run_talk_turn(
     else:
         messages.append(ChatMessage.user(f"(The mother has arrived with {name}. Greet her and begin.)"))
 
-    tools = build_tools()
+    all_tools = build_tools()
     usage = {"in": 0, "out": 0}
     gate_notes: list[str] = []
 
-    def call_model(msgs: list[ChatMessage]):
+    speech_tools = [tool for tool in all_tools if tool.name != "note_finding"]
+
+    def call_model(msgs: list[ChatMessage], *, allow_notes: bool, system: str | None = None, tools=None):
+        sys_prompt = system if system is not None else system_prompt
+        if allow_notes:
+            sys_prompt += _NOTE_GUIDE
+        tool_list = tools if tools is not None else (all_tools if allow_notes else speech_tools)
         for attempt in (1, 2):
+            # Leave room for a final model read, persistence and optional voice output.
+            if os.environ.get("AWS_LAMBDA_FUNCTION_NAME") and time.monotonic() - started >= 20:
+                raise ChatError("conversation retry budget exhausted")
             try:
-                res = collect(chat.stream(system, msgs, tools=tools, max_tokens=300, temperature=0.3))
+                res = collect(
+                    chat.stream(
+                        sys_prompt,
+                        msgs,
+                        tools=tool_list,
+                        max_tokens=300,
+                        temperature=0.3,
+                    )
+                )
                 usage["in"] += res.input_tokens
                 usage["out"] += res.output_tokens
                 return res
@@ -866,76 +794,79 @@ def run_talk_turn(
                 if attempt == 2:
                     raise ChatError(str(e)) from e
 
-    def converse(msgs: list[ChatMessage]) -> str:
+    def converse(msgs: list[ChatMessage], *, allow_notes: bool = False) -> str:
         """Run the model, executing its tool calls (up to MAX_TOOL_ROUNDS rounds), and return what it says."""
         spoken = ""
         for round_no in range(MAX_TOOL_ROUNDS + 1):
-            res = call_model(msgs)
+            # Only the first response to new caregiver evidence may propose structured notes.
+            extracting = allow_notes and round_no == 0
+            res = call_model(msgs, allow_notes=extracting)
             if res.text.strip():
                 spoken = res.text
             if not res.tool_calls or round_no == MAX_TOOL_ROUNDS:
                 return res.text if res.text.strip() else spoken
             msgs.append(res.message())
-            msgs.append(ChatMessage.results([ToolResult(c.id, state.run(c)) for c in res.tool_calls]))
+            results = [ToolResult(c.id, state.run(c, allow_notes=extracting)) for c in res.tool_calls]
+            if state.noted:
+                # Discard model prose, including any attempt to reverse polarity or bundle facts:
+                # the read-back is asked for separately and checked.
+                return ""
+            msgs.append(ChatMessage.results(results))
         return spoken
 
     error: str | None = None
     reply_text = ""
-    fell_back = False
     asked_medicine = bool(text and mentions_medicine(text))
-    try:
+    handover = text is not None and visit.intake.turns >= TALK_MAX_TURNS
 
-        def gated(reply: str) -> GateResult:
-            g = check_reply(reply, lang, asked_about_medicine=asked_medicine)
-            if g.text:
-                pend = {s.label: s for s in state.pending_now()}
-                g.problems.extend(readback_problems(g.text, pend, confirmed))
-            return g
+    def gated(reply: str) -> GateResult:
+        g = check_reply(reply, lang, asked_about_medicine=asked_medicine)
+        if g.text and _READBACK_MARK.search(g.text):
+            g.problems.append("read-backs are reserved for the server; ask a new question")
+        return g
 
-        raw = converse(messages)
-        gate = gated(raw)
+    def spoken(msgs: list[ChatMessage], *, allow_notes: bool, check=gated, code="CHAT_REPLY_REJECTED") -> str:
+        """The model's reply, retried once with the problems named; TalkFailed if it still cannot be spoken."""
+        raw = converse(msgs, allow_notes=allow_notes)
+        if state.pending_now() and check is gated:
+            return ""  # a read-back follows; the prose is not spoken
+        gate = check(raw)
         if gate.changes:
             gate_notes.append("cleaned: " + ", ".join(gate.changes))
-        if not gate.ok:
-            gate_notes.append("retry: " + "; ".join(gate.problems))
-            messages.append(ChatMessage.assistant(raw or "(no reply)"))
-            messages.append(ChatMessage.user(_retry_note(gate.problems, lang)))
-            gate = gated(converse(messages))
-            if not gate.ok:
-                gate_notes.append("fallback: " + "; ".join(gate.problems))
         if gate.ok:
-            reply_text = gate.text
-        else:
-            fell_back = True
-    except ChatError:
-        error = "chat_unavailable"
-        fell_back = True
-    chat_ms = int((time.monotonic() - started) * 1000)
+            return gate.text
+        gate_notes.append("retry: " + "; ".join(gate.problems))
+        msgs.append(ChatMessage.assistant(raw or "(no reply)"))
+        msgs.append(ChatMessage.user(_retry_note(gate.problems, lang)))
+        raw = converse(msgs)
+        gate = check(raw)
+        if gate.ok:
+            return gate.text
+        log.warning("talk reply rejected twice: %s", "; ".join(gate.problems))
+        raise TalkFailed(code, "The model's reply could not be spoken: " + "; ".join(gate.problems))
 
-    done = state.finished
-    target_fact: str | None = None
-    if fell_back:
-        if state.finished:
-            reply_text = _closing_text(caregiver, lang)
-        elif state.noted:
-            reply_text = _readback(list(state.noted.values())[-1], lang)
-        elif text is None:
-            reply_text = _opening(child, caregiver, lang)
-        else:
-            pend = {s.label for s in state.pending_now()}
-            candidates = [f for f in state.unknown() if f not in pend]
-            if candidates:
-                fresh = [f for f in candidates if f not in visit.intake.asked_facts]
-                target_fact = (fresh or candidates)[0]
-                hi, en = render(BY_FACT[target_fact], child, caregiver, visit.age_months)
-                reply_text = hi if lang == "hi" else en
-                visit.intake.asked_facts = [*visit.intake.asked_facts, target_fact]
-            elif not pend:
-                reply_text, done = _closing_text(caregiver, lang), True
-            else:
-                reply_text = _generic_question(child, lang)
-    if not done and visit.intake.turns >= TALK_MAX_TURNS and text is not None:
-        reply_text, done = _closing_text(caregiver, lang), True  # hand over; the rest stays missing
+    try:
+        reply_text = spoken(messages, allow_notes=text is not None and said is None)
+        done = state.finished
+        if handover and not done:
+            # Turn limit: the model thanks her and hands over to the nurse; the rest stays missing.
+            msgs = [
+                *messages,
+                ChatMessage.assistant(reply_text or "(no reply)"),
+                ChatMessage.user(_HANDOVER_NOTE),
+            ]
+            reply_text = spoken(msgs, allow_notes=False, check=_closing_check)
+            done = True
+        bound = state.pending_now()[0] if state.pending_now() and not done else None
+        if bound is not None:
+            reply_text = _readback(chat, bound, lang, call_model, gate_notes)
+        elif done and not handover and not reply_text:
+            raise TalkFailed("CHAT_REPLY_REJECTED", "The model finished without saying goodbye")
+    except ChatError as e:
+        log.warning("talk turn failed: chat unavailable: %s", e)
+        raise TalkFailed("CHAT_UNAVAILABLE", f"The conversation model is unavailable: {e}") from e
+    chat_ms = int((time.monotonic() - started) * 1000)
+    target_fact = bound.label if bound else None
 
     events += state.noted.values()
     reply = TurnEvent(
@@ -944,6 +875,7 @@ def run_talk_turn(
         text_hi=reply_text if lang == "hi" else "",
         text_en=reply_text if lang == "en" else None,
         target_fact=target_fact,
+        readback_suggestion_id=bound.event_id if bound else None,
     )
     events.append(reply)
     visit.intake.done = done

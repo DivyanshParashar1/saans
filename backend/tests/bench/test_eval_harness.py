@@ -34,8 +34,9 @@ def write(tmp_path: Path, *cases: dict) -> Path:
 
 def test_examples_load_and_are_marked():
     cases = load_cases(DEFAULT_CASES_DIR)
-    assert len(cases) >= 5
-    assert all(c.example and c.id.startswith("example-") for c in cases)
+    assert sum(c.example for c in cases) == 6
+    assert sum(not c.example for c in cases) >= 60
+    assert all(c.example == c.id.startswith("example-") for c in cases)
 
 
 def test_examples_pass_with_fake_model(tmp_path, capsys):
@@ -54,7 +55,8 @@ def test_examples_stay_out_of_headline_by_default(tmp_path):
     out = tmp_path / "out"
     assert main(["--model", "fake", "--out", str(out)]) == 0
     report = (out / "report.md").read_text()
-    assert "counted cases: **0**" in report
+    counted = sum(not c.example for c in load_cases(DEFAULT_CASES_DIR))
+    assert f"counted cases: **{counted}**" in report
     assert "Example cases (harness check" in report
 
 

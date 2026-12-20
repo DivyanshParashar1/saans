@@ -18,8 +18,11 @@ from saans.api.errors import ApiError, bad_request, forbidden
 from saans.db.repo import Conflict, NotFound, Store
 from saans.ids import today
 from saans.models.people import HealthWorker
+from saans.models.visit import Visit
 
 _HEADERS = {"content-type": "application/json"}
+
+
 _store: Store | None = None
 
 
@@ -83,6 +86,8 @@ for _method, _pattern, _fn, _mo_only in routes.TABLE:
 
 def dump(obj: Any) -> Any:
     """Models to camelCase JSON-able data; lists, dicts and tuples are walked."""
+    if isinstance(obj, Visit):
+        obj = obj.for_display()
     if isinstance(obj, BaseModel):
         return obj.model_dump(by_alias=True, mode="json", exclude_none=True)
     if isinstance(obj, list | tuple):

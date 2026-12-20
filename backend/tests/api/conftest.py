@@ -39,6 +39,25 @@ class Api:
         assert status == 201, v
         return v["visitId"]
 
+    def add_suggestions(self, visit_id, text="teen din, jhatke"):
+        """A caregiver turn with two pending suggestions, as the talking agent stores them."""
+        visit = self.store.get_visit(visit_id)
+        turn = TurnEvent(visit_id=visit_id, speaker=Speaker.CAREGIVER, text_hi=text)
+        chips = [
+            SuggestionEvent(
+                visit_id=visit_id, label="cough_days", value=3, quote="teen din", turn_ref=turn.event_id
+            ),
+            SuggestionEvent(
+                visit_id=visit_id,
+                label="danger_signs.convulsions",
+                value=True,
+                quote="jhatke",
+                turn_ref=turn.event_id,
+            ),
+        ]
+        self.store.save_visit(visit, events=[turn, *chips])
+        return [{"eventId": c.event_id, "label": c.label} for c in chips]
+
     def fill_required(self, visit_id):
         for field, value in (
             ("breathRate", 52),
@@ -99,8 +118,10 @@ def api(store, monkeypatch):
                 protocol_condition="pneumonia",
                 nurse_explanation="n",
                 mo_note="m",
-                family_hi=["x"],
-                care_hi=["y"],
+                family_hi=["x", "x2", "x3", "x4"],
+                care_hi=["y", "y2"],
+                slip_status="ok",
+                writer_model_id="fake",
                 model_id="fake",
                 prompt_version="p1",
                 latency_ms=12,
@@ -112,7 +133,9 @@ def api(store, monkeypatch):
         "saans.agents.assessment": types.SimpleNamespace(
             run_assessment=run_assessment, default_deps=lambda: {}
         ),
-        "saans.llm.factory": types.SimpleNamespace(get_model_client=lambda: object()),
+        "saans.llm.factory": types.SimpleNamespace(
+            get_model_client=lambda: object(), get_clinical_client=lambda: None
+        ),
     }
     for name, mod in modules.items():
         monkeypatch.setitem(sys.modules, name, mod)

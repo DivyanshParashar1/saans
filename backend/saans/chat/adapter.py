@@ -1,7 +1,7 @@
 """Lets a chat client (the talking agent's model) act as a ``ModelClient``.
 
 The assessment writes the slip through ``ModelClient.generate``; this adapter sends that call to the chat model,
-so slip validation, vetted care lines, the guardrail and the template fallback all apply unchanged.
+then the assessment validates the entire reply before releasing any text.
 """
 
 from __future__ import annotations
@@ -29,6 +29,8 @@ class ChatModelAdapter:
             raise
         except Exception as e:
             raise ChatError(f"chat model failed: {type(e).__name__}: {e}") from e
+        if result.tool_calls or result.stop_reason not in {"end_turn", "stop"}:
+            raise ChatError("slip writer did not return a complete text response")
         if not result.text.strip():
             raise ChatError("chat model returned no text")
         return result.text

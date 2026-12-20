@@ -13,9 +13,9 @@ import time
 from typing import Any
 
 from datagen.filters import dose_violations
-from datagen.util import extract_json
 from rules import RulesResult
 from saans.llm import ModelClient
+from saans.llm.strict_json import parse_object
 from saans.models.enums import RiskClass
 from saans.models.people import Child
 from saans.models.visit import ClinicalOpinion, Visit
@@ -41,7 +41,12 @@ _REFER_CLASSES = {RiskClass.REFER_URGENT, RiskClass.REFER_NOW, RiskClass.REFER_E
 _PLAY_DOWN_RE = re.compile(
     r"common\s+cold|\bno\s+pneumonia\b|\bnot\s+(?:a\s+)?pneumonia\b|\bmild\b|nothing\s+serious|"
     r"viral\s+(?:upper\s+)?(?:respiratory|uri\b)|upper\s+respiratory(?:\s+tract)?\s+infection|"
-    r"self[- ]limit|no\s+cause\s+for\s+concern|not\s+serious|\bminor\b|\bcough\s+or\s+cold\b",
+    r"self[- ]limit|no\s+cause\s+for\s+concern|not\s+serious|\bminor\b|\bcough\s+or\s+cold\b|"
+    r"\bno (?:need (?:for|to) |immediate |urgent )?(?:a )?(?:refer\w*|hospital\w*|go to (?:the )?hospital)|"
+    r"\b(?:hospital\w*|referral) (?:is |can be )?(?:not (?:needed|required|necessary)|unnecessary|delayed)|"
+    r"\b(?:avoid|skip|postpone|delay) (?:the )?(?:referral|hospital\w*|going to (?:the )?hospital)|"
+    r"\b(?:stay|wait|observe|monitor|manage|treat|rest) (?:the child )?at home\b|"
+    r"\b(?:home care|home treatment|wait (?:until|for)|wait and see|do not refer)\b",
     re.IGNORECASE,
 )
 _MEDICINE_RE = re.compile(
@@ -90,12 +95,27 @@ def _unsafe(text: str) -> bool:
     return bool(dose_violations(text) or _MEDICINE_RE.search(text))
 
 
-def _plays_down(cls: str, condition: str, reasoning: str) -> bool:
-    return RiskClass(cls) in _REFER_CLASSES and bool(_PLAY_DOWN_RE.search(f"{condition} {reasoning}"))
+def plays_down_referral(cls: str, *fields: str) -> bool:
+    if RiskClass(cls) not in _REFER_CLASSES:
+        return False
+    # Don't confuse instructions against waiting with advice to postpone referral.
+    for field in fields:
+        normalized = " ".join(field.lower().split())
+        normalized = re.sub(r"\b(?:do not|don't|don’t|never) (?:wait|delay|postpone|skip)\b", "", normalized)
+        if _PLAY_DOWN_RE.search(normalized):
+            return True
+    return False
 
 
 def clinical_opinion(model: ModelClient, case: dict[str, Any]) -> ClinicalOpinion | None:
     """MedGemma's opinion on ``case``, or None on any failure (never raises)."""
+    return clinical_opinion_checked(model, case)[0]
+
+
+def clinical_opinion_checked(
+    model: ModelClient, case: dict[str, Any]
+) -> tuple[ClinicalOpinion | None, str | None]:
+    """(opinion, None) or (None, why it failed). Never raises; the failure reason is shown to the nurse."""
     started = time.perf_counter()
     try:
         user = f"<case>\n{json.dumps(case, ensure_ascii=False, indent=1, sort_keys=True)}\n</case>\nReturn the JSON."
@@ -105,37 +125,40 @@ def clinical_opinion(model: ModelClient, case: dict[str, Any]) -> ClinicalOpinio
             max_tokens=OPINION_MAX_TOKENS,
             temperature=0.0,
         )
-        obj = extract_json(raw)
-        if obj is None:
+        try:
+            obj = parse_object(raw)
+        except ValueError:
             log.warning("clinical opinion: no JSON in the reply")
-            return None
+            return None, "MedGemma returned no JSON"
         condition, reasoning, precautions = (
             obj.get("probable_condition"),
             obj.get("reasoning"),
             obj.get("precautions"),
         )
         if not (
-            isinstance(condition, str)
+            set(obj) == {"probable_condition", "reasoning", "precautions"}
+            and isinstance(condition, str)
             and isinstance(reasoning, str)
             and isinstance(precautions, list)
             and all(isinstance(p, str) for p in precautions)
         ):
             log.warning("clinical opinion: wrong keys or types")
-            return None
-        condition, reasoning = _clip(condition, MAX_CONDITION_CHARS), _clip(reasoning, MAX_REASONING_CHARS)
-        if not condition or not reasoning or _unsafe(condition) or _unsafe(reasoning):
+            return None, "MedGemma returned the wrong keys or types"
+        # Inspect all fields before shortening or dropping any content for display.
+        consistent = not plays_down_referral(case["rules"]["class"], condition, reasoning, *precautions)
+        if not condition.strip() or not reasoning.strip() or _unsafe(condition) or _unsafe(reasoning):
             log.warning("clinical opinion: empty or mentions a medicine or dose")
-            return None
+            return None, "MedGemma's opinion was empty or named a medicine or dose"
+        condition, reasoning = _clip(condition, MAX_CONDITION_CHARS), _clip(reasoning, MAX_REASONING_CHARS)
         kept = [_clip(p, MAX_PRECAUTION_CHARS) for p in precautions if p.strip() and not _unsafe(p)]
-        cls = case["rules"]["class"]
         return ClinicalOpinion(
             probable_condition=condition,
             reasoning=reasoning,
             precautions=kept[:MAX_PRECAUTIONS],
-            consistent_with_rules=not _plays_down(cls, condition, reasoning),
+            consistent_with_rules=consistent,
             model_id=getattr(model, "model_id", "unknown"),
             latency_ms=int((time.perf_counter() - started) * 1000),
-        )
-    except Exception:
+        ), None
+    except Exception as e:
         log.warning("clinical opinion failed", exc_info=True)
-        return None
+        return None, f"MedGemma call failed: {type(e).__name__}"

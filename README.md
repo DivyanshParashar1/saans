@@ -1,92 +1,58 @@
-# Saans Check · साँस चेक
+# Saans · साँस
 
 Decision support for India's auxiliary nurse-midwives (ANMs) when a child under 5 comes in with cough or difficult
 breathing. The mother speaks to **Saans Didi** in Hindi; the nurse counts breaths and takes readings; the
-**national childhood-pneumonia protocol (rules, not AI)** decides refer / treat / home care; **MedGemma** explains the
-decision and writes simple Hindi lines and care steps for the family; the referral reaches the PHC doctor's board.
+protocol engine assigns referral, treatment or home care. The configured chat model writes Hindi and English family instructions. MedGemma can provide an advisory opinion. Referrals appear on the PHC doctor’s board.
 
 > Decision support only. The final decision is the health worker's or doctor's. All data in the demo is made up.
 
 ## Try it
 
-**Live app:** https://main.d1m9a9f052fnm8.amplifyapp.com (works on a phone; Hindi first, English switch top right)
+**Android** · [Kotlin client and device checklist](mobile/README.md). Use Android 12+ with offline Hindi speech packs. The source targets the production API in Sydney.
+
+**Web fallback** · https://main.d2wkfa7n9aq2s.amplifyapp.com
+
+**Local regression** · [60 synthetic cases](backend/eval/results.md) with a simulated worker and fake model. Live endpoint and device verification are separate.
 
 ### Demo sign-in
 
-Enter the 10-digit mobile number (no +91), tap आगे (Next), then the 4-digit PIN.
+These shared accounts are public. Use only synthetic data. Anyone with these details can view and change demo records.
 
-| Who | Role | Mobile number | PIN |
+| Sign in as | Role | Mobile number | PIN |
 |---|---|---|---|
-| Sister Sunita | ANM (nurse-midwife) at Rampur Sub-Centre | `9811111111` | `4746` |
-| Dr Mehta | Medical Officer at Sadar PHC | `9822222222` | `9067` |
+| Sister Sunita | Nurse (ANM), Rampur Sub-Centre | `9811111111` | `1460` |
+| Dr Mehta | Doctor (MO), Sadar PHC | `9822222222` | `4501` |
 
-Demo family (no sign-in; the nurse searches for it): mother **Kavita**, phone **`9833333333`**, children
-**Aarav** (3 years) and **Diya** (8 months).
+Start as the nurse. On **Find child**, enter **`9833333333`** to find Kavita and her children Aarav and Diya.
+This is a family lookup number. No family PIN is needed. Sign out and use the doctor account to review referrals.
 
-These are demo accounts holding made-up data. Change the PINs (`infra/seed_demo.py` / Cognito) before showing the
-app to anyone outside the team for long.
+Disable these accounts or rotate their PINs after judging. Remove the demo hints before using any real records.
 
 ### A 3-minute walkthrough (the Diya case)
 
-1. Sign in as **Sister Sunita**.
-2. **Find child:** enter `9833333333` → **खोजें** (Search) → **जाँच शुरू करें** (Start check) for **Diya**.
-3. **Mother speaks:** Saans Didi asks her first question aloud. Tap the mic and speak (Hindi), or type what the
-   mother said in the box, e.g. `char din se khansi hai aur kal raat usko jhatke aaye the`
-   ("cough for four days, she had fits last night"). Yellow **suggestion chips** appear (fits: yes; cough: 4 days),
-   each quoting her words. Tap **सही है** (correct) to confirm each. Chips are only suggestions.
-4. **Exam (4 steps):** count breaths for 60 s (or type `56`), take weight / temperature / SpO2 (the device is a
-   clearly-labelled mock), chest indrawing yes/no, then every danger sign yes/no.
-5. **Review → जाँचें (Check).** If anything is unanswered the check is refused and the missing questions are
-   listed; answer them and press Check again. Unanswered is never treated as "no".
-6. **Result:** *अभी अस्पताल भेजें / Refer now*, with the rules that fired and any warnings (e.g. "measure SpO2
-   again"). Then **माँ को दिखाएँ** (Mother mode: large Hindi text + audio) and **पर्ची छापें** (printable referral
-   slip with a QR code to the family's care page and audio).
-7. Sign out, sign in as **Dr Mehta**: the case is on the PHC board. Mark it received, write a review
-   (e.g. severe pneumonia, admitted). The child's record now carries that history for future visits.
+1. Sign in as Sunita. Find `9833333333`, check the caregiver and select Diya.
+2. Tap Speak and say “चार दिन से खाँसी है और कल रात झटके आए थे।” Confirm only accurate suggestions. Use the text box if needed.
+3. Complete the exam using the synthetic Diya readings. Review highlights unanswered questions. Check each answer before sync.
+4. Show the server classification, fired rules and warnings. Open mother mode and play the Hindi voice. Show the QR and the Android print preview. Finish the visit so history updates.
+5. Sign in as Dr Mehta. Match the referral, confirm arrival and submit the simulated review.
 
 ### What is switched on
 
-The two model endpoints on SageMaker cost money per hour, so they are **started only for demos and judging
-windows**:
+Both Android and web save two independent preferences under **Voice settings**. New installations start with on-device speech recognition and playback. Enable **Gnani** to send spoken answers for cloud transcription. Enable **Amazon Polly** to have Kajal read replies aloud. Either switch works on its own. If a provider is unavailable, the app reports the issue. You can type or change the setting.
 
-| Part | Where | When it is off |
-|---|---|---|
-| MedGemma (`saans-medgemma`) | SageMaker, ml.g6.xlarge | The slip uses vetted template text; intake suggests danger-sign chips from keywords only |
-| Speech-to-text, IndicConformer (`saans-stt`) | SageMaker, ml.m5.xlarge | Recording shows "speech unavailable": type what the mother said |
-| Everything else (web, API, sign-in, tables, Guardrail, Polly voice, data pipeline) | always on | — |
+Select **New family** immediately after nurse sign-in, or enter a mobile number to find an existing family. **Show to mother** uses the selected language for text and playback.
 
-Start / stop (needs `aws login --profile saans --region ap-southeast-2`):
-
-```bash
-backend/.venv/bin/python infra/medgemma/endpoint.py start   # ~15-25 min; stop with: ... stop
-backend/.venv/bin/python infra/stt/endpoint.py start         # ~10-15 min; stop with: ... stop
-```
+The fine-tuned MedGemma endpoint receives a compact record of measurements, confirmed signs and known conditions. The protocol result is withheld. The API compares the prediction with the protocol and flags disagreements for the worker. The protocol remains authoritative. Verify live status before a demo and stop paid endpoints after use.
 
 ## How it works
 
-```
-mother's voice ──► IndicConformer (speech-to-text, SageMaker)
-                      │
-                      ▼
-Intake agent (MedGemma) ──► suggestion chips ──► nurse confirms / dismisses
-                                                     │
-nurse's measurements and yes/no answers ─────────────┤
-                                                     ▼
-                               Rules engine (IMNCI / SAANS protocol) ──► class: refer / treat / home care
-                                                     │
-                                                     ▼
-Assessment agent (MedGemma): explanation, Hindi family lines, care steps, MO note; may only ESCALATE
-  └─► safety gates + Bedrock Guardrail ──► vetted template if anything fails
-                                                     │
-                     ┌───────────────────────────────┼──────────────────────────────┐
-                     ▼                               ▼                              ▼
-          Polly (Hindi audio)            referral → PHC board (MO)       de-identified, consented copy
-          + family page (S3, QR)                                          → S3 data lake (Athena)
-```
+The phone sends the transcript to the talking agent and saves exam answers in an encrypted draft. Didi reads back one transcript-supported finding at a time. The API records a voice confirmation only after matching playback and a clear answer. Nurses can also confirm or dismiss each suggestion. The API stores confirmed findings in DynamoDB. The Python rules engine assigns the class. The production configuration uses Qwen3 235B on Bedrock for Didi and the slip. The model writes the nurse explanation, doctor note and family instructions from the recorded facts. A rejected slip stays empty until a successful retry. The protocol result remains available. The doctor sees referrals on the board. A private S3 family page can include Polly audio. The consented de-identified pipeline feeds the S3 data lake and Athena.
 
 All on AWS, region ap-southeast-2 (Sydney): Amplify, API Gateway + Lambda, Cognito (phone + PIN), DynamoDB,
 SageMaker, Bedrock Guardrails, Polly, S3, KMS, Secrets Manager, Athena. More: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md),
 [docs/DATA_MODEL.md](docs/DATA_MODEL.md), [docs/API.md](docs/API.md), [docs/MODEL_OUTPUT_MATRIX.md](docs/MODEL_OUTPUT_MATRIX.md).
+
+Run `cd backend && .venv/bin/python -m eval.talk_replay` to reproduce the [scripted conversation checks](backend/eval/talk-results.md). These use synthetic transcripts and mocked providers.
 
 ## Run it locally (no AWS needed)
 
@@ -123,6 +89,7 @@ sign-in users), `infra/deploy-web.sh` (Amplify), `infra/use-model.sh` (swap in a
 
 | Folder | What |
 |---|---|
+| `mobile/` | Android client in Kotlin and Jetpack Compose, on-device speech and encrypted drafts |
 | `frontend/` | React + TypeScript web app (13 screens) |
 | `backend/` | API, agents, rules hookup, data access, speech, outputs; `backend/eval/` benchmark |
 | `datagen/` | Rules engine, prompts, safety filters, synthetic training-data generation on Bedrock |

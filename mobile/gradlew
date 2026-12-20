@@ -1,0 +1,23 @@
+#!/bin/bash
+# Pinned Gradle bootstrap for macOS and Linux. Verify the official distribution before executing.
+set -euo pipefail
+cd "$(dirname "$0")"
+if [[ -d /opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home ]]; then
+  export JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home
+fi
+export ANDROID_HOME="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
+version=8.14.3
+sha=bd71102213493060956ec229d946beee57158dbd89d0e62b91bca0fa2c5f3531
+dist="${GRADLE_USER_HOME:-$HOME/.gradle}/saans-dist"
+if [[ ! -x "$dist/gradle-$version/bin/gradle" ]]; then
+  mkdir -p "$dist"
+  tmp="$(mktemp -d "$dist/download.XXXXXX")"
+  trap 'rm -rf "$tmp"' EXIT
+  curl --fail --location --retry 2 --connect-timeout 15 --output "$tmp/gradle.zip" "https://services.gradle.org/distributions/gradle-$version-bin.zip"
+  (cd "$tmp" && printf '%s  gradle.zip\n' "$sha" | shasum -a 256 -c -)
+  unzip -q "$tmp/gradle.zip" -d "$tmp"
+  mv "$tmp/gradle-$version" "$dist/"
+  rm -rf "$tmp"
+  trap - EXIT
+fi
+exec "$dist/gradle-$version/bin/gradle" --console=plain "$@"

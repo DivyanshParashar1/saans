@@ -1,0 +1,9 @@
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@color/saans_teal"/>
+    <foreground>
+        <inset android:drawable="@drawable/saans" android:inset="10%"/>
+    </foreground>
+    <monochrome>
+        <inset android:drawable="@drawable/saans" android:inset="10%"/>
+    </monochrome>
+</adaptive-icon>

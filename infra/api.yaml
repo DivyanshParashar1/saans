@@ -10,6 +10,9 @@ Parameters:
     Type: String
     Default: dev
     AllowedPattern: "[a-z0-9-]+"
+  ConsentsStreamArn:
+    Type: String
+    Description: Output ConsentsStreamArn of the saans-{Stage}-data stack
   VisitsStreamArn:
     Type: String
     Description: Output VisitsStreamArn of the saans-{Stage}-data stack
@@ -25,17 +28,21 @@ Parameters:
     Description: IndicConformer speech-to-text endpoint (infra/stt)
   ChatProvider:
     Type: String
-    Default: fake
+    Default: bedrock
     AllowedValues: [openrouter, bedrock, fake]
     Description: Talking agent's chat provider (set from backend/.env by infra/deploy.sh)
   ChatModel:
     Type: String
-    Default: claude-haiku-4.5
+    Default: qwen3-235b
     Description: Alias from saans.chat.config.MODELS, or a raw provider model id
   OpenrouterSecretId:
     Type: String
     Default: saans/openrouter-key
     Description: Secrets Manager secret holding the OpenRouter API key
+  GnaniSecretId:
+    Type: String
+    Default: saans/gnani-key
+    Description: Secrets Manager secret holding the Gnani API key (speech-to-text only). Optional at runtime.
   WebOrigin:
     Type: String
     Default: "http://localhost:5173"
@@ -90,6 +97,7 @@ Resources:
           CHAT_PROVIDER: !Ref ChatProvider
           CHAT_MODEL: !Ref ChatModel
           OPENROUTER_SECRET_ID: !Ref OpenrouterSecretId
+          GNANI_SECRET_ID: !Ref GnaniSecretId
           GUARDRAIL_ID: !Ref GuardrailId
           GUARDRAIL_VERSION: !Ref GuardrailVersion
           OUTPUT_BUCKET: !Ref OutputsBucket
@@ -142,6 +150,10 @@ Resources:
               Resource:
                 - !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/saans-${Stage}-*"
                 - !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/saans-${Stage}-*/index/*"
+            - Sid: DistrictFacilityDirectory
+              Effect: Allow
+              Action: dynamodb:Scan
+              Resource: !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/saans-${Stage}-facilities"
             - Sid: Model
               Effect: Allow
               Action: sagemaker:InvokeEndpoint
@@ -161,7 +173,9 @@ Resources:
             - Sid: ChatKey
               Effect: Allow
               Action: secretsmanager:GetSecretValue
-              Resource: !Sub "arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:${OpenrouterSecretId}-*"
+              Resource:
+                - !Sub "arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:${OpenrouterSecretId}-*"
+                - !Sub "arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:${GnaniSecretId}-*"
             - Sid: Guardrail
               Effect: Allow
               Action: bedrock:ApplyGuardrail
@@ -184,6 +198,13 @@ Resources:
           DATA_BUCKET: !Ref DataLakeBucket
           HMAC_SECRET_ARN: !Ref HmacSecret
       Events:
+        Consents:
+          Type: DynamoDB
+          Properties:
+            Stream: !Ref ConsentsStreamArn
+            StartingPosition: TRIM_HORIZON
+            BatchSize: 1
+            FunctionResponseTypes: [ReportBatchItemFailures]
         Visits:
           Type: DynamoDB
           Properties:

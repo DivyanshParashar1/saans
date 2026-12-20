@@ -106,9 +106,11 @@ Resources:
       StreamSpecification: {StreamViewType: NEW_AND_OLD_IMAGES}
       AttributeDefinitions:
         - {AttributeName: childId, AttributeType: S}
+        - {AttributeName: facilityId, AttributeType: S}
         - {AttributeName: followUpDue, AttributeType: S}
         - {AttributeName: followUpFacilityId, AttributeType: S}
         - {AttributeName: referralTo, AttributeType: S}
+        - {AttributeName: visitDate, AttributeType: S}
         - {AttributeName: visitId, AttributeType: S}
         - {AttributeName: workerId, AttributeType: S}
       KeySchema:
@@ -134,6 +136,13 @@ Resources:
             - {AttributeName: followUpFacilityId, KeyType: HASH}
             - {AttributeName: followUpDue, KeyType: RANGE}
           Projection: {ProjectionType: ALL}
+        - IndexName: byFacilityDate
+          KeySchema:
+            - {AttributeName: facilityId, KeyType: HASH}
+            - {AttributeName: visitDate, KeyType: RANGE}
+          Projection:
+            ProjectionType: INCLUDE
+            NonKeyAttributes: [childId, caregiverId, status, rules, referral, moReview, followUp]
 
   VisitEventsTable:
     Type: AWS::DynamoDB::Table
@@ -158,6 +167,7 @@ Resources:
     UpdateReplacePolicy: Retain
     Properties:
       TableName: {"Fn::Sub": "saans-${Stage}-consents"}
+      StreamSpecification: {StreamViewType: NEW_AND_OLD_IMAGES}
       BillingMode: PAY_PER_REQUEST
       SSESpecification: {SSEEnabled: true}
       PointInTimeRecoverySpecification: {PointInTimeRecoveryEnabled: true}
@@ -169,6 +179,8 @@ Resources:
         - {AttributeName: consentId, KeyType: RANGE}
 
 Outputs:
+  ConsentsStreamArn:
+    Value: {"Fn::GetAtt": [ConsentsTable, StreamArn]}
   VisitsStreamArn:
     Value: {"Fn::GetAtt": [VisitsTable, StreamArn]}
   VisitEventsStreamArn:

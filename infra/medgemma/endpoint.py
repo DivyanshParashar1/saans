@@ -298,6 +298,7 @@ def main(argv=None):
         help="tried in order when the first type has no capacity (same 24 GB GPU memory)",
     )
     p.add_argument("--hf-model-id", default=HF_MODEL_ID)
+    p.add_argument("--hf-secret", default=HF_SECRET, help="Secrets Manager secret holding the HF token")
     p.add_argument(
         "--model-s3-uri",
         help="deploy merged weights from this S3 prefix instead of --hf-model-id",
@@ -307,6 +308,7 @@ def main(argv=None):
     )
     args = p.parse_args(argv)
     session, sm, rt = clients(args.profile, args.region)
+    globals()["HF_SECRET"] = args.hf_secret
     globals()[f"cmd_{args.command}"](args, session, sm, rt)
 
 

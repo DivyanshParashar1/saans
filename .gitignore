@@ -14,3 +14,7 @@ infra/.demo-credentials
 infra/.aws-sam/
 __pycache__/
 *.pyc
+*.apk
+# generated training datasets (large; kept out of git)
+saans-bedrock-*.jsonl
+training/medgemma_ft/data.jsonl

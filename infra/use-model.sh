@@ -19,7 +19,7 @@ STATUS=$(aws sagemaker describe-endpoint --endpoint-name "$ENDPOINT" --query End
 echo "stack:    $STACK"
 echo "before:   MedgemmaEndpointName=$BEFORE"
 echo "after:    MedgemmaEndpointName=$ENDPOINT  (endpoint status: $STATUS)"
-[ "$STATUS" = "InService" ] || echo "warning: $ENDPOINT is not InService; the API would fall back to template text until it is." >&2
+[ "$STATUS" = "InService" ] || echo "Warning: $ENDPOINT is not InService. MedGemma review would be unavailable." >&2
 [ "$BEFORE" = "$ENDPOINT" ] && { echo "already set; nothing to do"; exit 0; }
 [ "$DRY" = "--dry-run" ] && { echo "dry run: no change made"; exit 0; }
 

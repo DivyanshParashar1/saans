@@ -1,6 +1,44 @@
 # Infrastructure
 
-Region **ap-southeast-2** (Sydney) for everything; use `--profile saans`.
+Region **ap-southeast-2** (Sydney). Use the account and profile for the selected stage.
+
+## Current deployment: stage `prod` (account 790072401500, ap-southeast-2)
+
+Use `AWS_PROFILE=default` (the account login) and stage `prod`; stack names are `saans-prod-*`. Web: https://main.d2wkfa7n9aq2s.amplifyapp.com
+
+```bash
+export AWS_PROFILE=default AWS_DEFAULT_REGION=ap-southeast-2
+aws cloudformation deploy --stack-name saans-prod-data --template-file infra/template.yaml --parameter-overrides Stage=prod
+DEPLOY_CHAT_PROVIDER=bedrock DEPLOY_CHAT_MODEL=qwen3-235b GNANI_SECRET_ID=saans_prod/GNANI_API_KEY \
+  infra/deploy.sh prod https://main.d2wkfa7n9aq2s.amplifyapp.com
+backend/.venv/bin/python infra/seed_demo.py --profile default --stage prod
+infra/deploy-web.sh prod main
+```
+
+Deploy the data stack before the API on an upgrade. The consent stream requires the new `ConsentsStreamArn` output. Skip seeding existing tables. The stream rechecks grant changes for each affected child. Withdraw consent by recording a withdrawal, never by hard-deleting the decision. S3 deletes remove the current training copy from queries. Versioned objects have a separate retention lifecycle. Reconcile historical grants before using pre-existing exports.
+
+### MedGemma review for the 1,500-case run
+
+On 20 December 2026 the production stack switched to `saans-medgemma-blind-1500-v5` in Sydney. It serves one `ml.g5.4xlarge` on `al2023-ami-sagemaker-inference-gpu-4-1`. The API stack parameter `MedgemmaEndpointName` controls both its Lambda environment and permission to invoke the endpoint. Check the live parameter before future updates.
+
+The deployed endpoint returned 200 valid responses on the synthetic holdout. Risk matched on 192, evidence on 188 and review checks on 155. All 120 referral classes matched. Of the eight disagreements, three home-care cases were classified for evaluation, four for treatment and one treatment case for evaluation. This is a synthetic regression check only. Keep worker review and the independent protocol engine in place.
+
+The training job is `saans-blind-1500-1220-1837`. Keep the original merged model in the experiment's `results/` directory unchanged. The compatible serving copy is under `s3://saans-ft-790072401500-ap-southeast-2/experiments/saans-blind-1500-1220-1837/serving/v3/`.
+
+For vLLM 0.19.1, the serving copy omits the unsupported vision-only `rope_parameters` override. The model only receives structured text. The last 18 layers share attention keys. The extra `model-shared-k-norm.safetensors` shard materializes those key normalization weights from layer 22 for sliding attention and 23 for full attention. The original four weight shards stay byte-identical. The serving directory version and endpoint revision are independent.
+
+Use the `saans-medgemma-blind-` endpoint prefix for this model. The backend supplies confirmed observations without the protocol decision. It validates the returned risk, evidence and review codes. The rules engine determines the class. Use the separate Qwen writer for family instructions. A general chat smoke test does not validate this adapter. Check the five risk classes and compare results on the 200 held-out synthetic examples before routing traffic.
+
+### Voice configuration
+
+Deploy the API before the clients. Cloud voice uses Gnani Prisma for recognition and Amazon Polly Kajal for playback. The Lambda role already grants `polly:SynthesizeSpeech`. Only Gnani needs a key.
+
+From the project root run `./infra/Set-Gnani-Key.command` to create or **replace** the dedicated `saans_prod/GNANI_API_KEY` secret in Sydney. The helper checks the default profile and production stack before prompting. Paste only the key at the hidden prompt. Blank input cancels. The API reads the key on demand and caches it for up to 60 seconds. No key goes in either client.
+
+The other secret is `saans/hf-token`
+(MedGemma / STT deploy only). Athena table `saans.training_visits` reads `saans-prod-datalake-<account>`.
+The older sections below describe the first (`dev`) account.
+
 
 | File | What |
 |---|---|
@@ -15,7 +53,7 @@ Region **ap-southeast-2** (Sydney) for everything; use `--profile saans`.
 
 Needs `aws login` (profile `saans`, session ~2 h), `uv`, Docker not required (uses uv's Python 3.12), `npm`, `zip`.
 The SageMaker endpoints stay stopped; the API works without them (intake gives keyword chips for danger signs only,
-the slip uses the vetted template text, audio intake returns `speech_unavailable`).
+the slip requires a configured chat model and guardrail, audio intake returns `speech_unavailable`).
 
 ```bash
 # 0. once: data stack (template.yaml) is already deployed as saans-dev-data
@@ -56,6 +94,8 @@ aws cloudformation delete-stack --stack-name saans-dev-guardrail
 python3 -m venv ~/.sam-venv && ~/.sam-venv/bin/pip install aws-sam-cli   # or: brew install aws-sam-cli
 export AWS_PROFILE=saans AWS_DEFAULT_REGION=ap-southeast-2
 
+CONSENTS=$(aws cloudformation describe-stacks --stack-name saans-dev-data \
+  --query "Stacks[0].Outputs[?OutputKey=='ConsentsStreamArn'].OutputValue" --output text)
 VISITS=$(aws cloudformation describe-stacks --stack-name saans-dev-data \
   --query "Stacks[0].Outputs[?OutputKey=='VisitsStreamArn'].OutputValue" --output text)
 EVENTS=$(aws cloudformation describe-stacks --stack-name saans-dev-data \
@@ -66,7 +106,7 @@ sam validate --lint -t api.yaml
 sam build -t api.yaml                  # needs python3.12 on PATH; otherwise add --use-container (needs Docker)
 sam deploy --stack-name saans-dev-api --resolve-s3 --capabilities CAPABILITY_IAM \
   --region ap-southeast-2 --parameter-overrides \
-  Stage=dev VisitsStreamArn=$VISITS VisitEventsStreamArn=$EVENTS
+  Stage=dev ConsentsStreamArn=$CONSENTS VisitsStreamArn=$VISITS VisitEventsStreamArn=$EVENTS
 ```
 
 Optional parameters: `MedgemmaEndpointName` (default `saans-medgemma`), `GuardrailId`, `GuardrailVersion`.
@@ -94,8 +134,8 @@ cd backend && .venv/bin/python -m saans.auth.admin --profile saans \
 ```
 
 The app signs in with `InitiateAuth(AuthFlow=CUSTOM_AUTH, USERNAME=+919876543210)` then
-`RespondToAuthChallenge(CUSTOM_CHALLENGE, ANSWER=<pin>)`. Three wrong PINs fail the attempt. The PIN is stored only
-as `pbkdf2$<iterations>$<salt_b64>$<hash_b64>` in `custom:pin_hash`, which the app client cannot read or write.
+`RespondToAuthChallenge(CUSTOM_CHALLENGE, ANSWER=<pin>)`. Three wrong PINs fail the attempt. Cognito stores the PIN
+as `pbkdf2$<iterations>$<salt_b64>$<hash_b64>` in `custom:pin_hash`, which the app client cannot read or write. The two synthetic accounts have public PINs in the README and the clients. Disable them or change their PINs after judging.
 
 ## 3. MedGemma endpoint
 
@@ -132,9 +172,8 @@ the SageMaker model (visible to anyone with `sagemaker:DescribeModel`); it is ne
 The API never hard-codes a model: `saans.llm.factory.get_model_client()` reads `MEDGEMMA_ENDPOINT` (set from the
 `MedgemmaEndpointName` stack parameter, which also scopes the Lambda's `sagemaker:InvokeEndpoint` permission).
 The request is the OpenAI chat body `{"messages","max_tokens","temperature"}` and the reply is read from
-`choices[0].message.content`; a fine-tuned (merged) MedGemma on the same vLLM container is identical. The prompts
-and safety gates are the same for both models. (A LoRA module served by vLLM would additionally need a model name in
-the request body; merge the adapter instead.)
+`choices[0].message.content`. The legacy endpoints produce clinical prose. The blinded classifier uses a
+separate JSON contract and validation path described above.
 
 1. Deploy the fine-tuned model as a second endpoint, leaving the base one untouched:
 
@@ -158,3 +197,7 @@ the request body; merge the adapter instead.)
    It runs `aws cloudformation update-stack --use-previous-template` on `saans-<stage>-api`, setting only
    `MedgemmaEndpointName` and keeping every other parameter (`UsePreviousValue`). Warns if the target endpoint is not
    `InService`.
+
+## District report deployment
+
+Update the data stack first. Wait until the visits table's `byFacilityDate` index is ACTIVE and backfill has finished before updating the API. The API role needs Scan only on the facilities directory, Query on the visits index and BatchGetItem on caregivers. No patient table scan or new analytics service is needed. A missing index produces HTTP 503. Verify the report as a medical officer and verify HTTP 403 for nurse credentials.
